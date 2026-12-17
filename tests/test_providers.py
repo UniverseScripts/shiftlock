@@ -78,6 +78,12 @@ def test_anthropic_request_and_response_mapping() -> None:
     assert "temperature" not in recorder.request
 
 
+def test_anthropic_pins_api_version_and_workspace() -> None:
+    headers = AnthropicMessages(SecretStr("test"), workspace_id="ws-1")._client.default_headers
+    assert headers["anthropic-version"] == "2023-06-01"
+    assert headers["anthropic-workspace-id"] == "ws-1"
+
+
 def test_openai_replays_request_and_detects_truncation() -> None:
     adapter = OpenAIChat(SecretStr("test"))
     message = SimpleNamespace(content='{"intent": "ref', refusal=None, tool_calls=None)
