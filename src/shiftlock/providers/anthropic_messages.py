@@ -10,14 +10,20 @@ from pydantic import SecretStr
 from shiftlock.domain import Completion, Outcome, TestCase, ToolCall
 from shiftlock.providers.base import provider_error
 
+# SDK 2.x defaults to 2026-10-21, which rejects temperature on every model; replay logs as production sends them.
+API_VERSION = "2023-06-01"
+
 
 class AnthropicMessages:
     name = "anthropic"
 
     def __init__(self, api_key: SecretStr, workspace_id: str | None = None):
+        headers = {"anthropic-version": API_VERSION}
+        if workspace_id:
+            headers["anthropic-workspace-id"] = workspace_id
         self._client = anthropic.AsyncAnthropic(
             api_key=api_key.get_secret_value(),
-            default_headers={"anthropic-workspace-id": workspace_id} if workspace_id else None,
+            default_headers=headers,
             max_retries=0,
             timeout=120,
         )
