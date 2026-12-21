@@ -89,6 +89,13 @@ export const FACTS = {
     checked: "2026-12-17",
     sources: [{ name: "shiftlock live runs, 2026-10-13 and 2026-12-17" }],
   },
+  N17: {
+    id: "N17",
+    label: "reproduced",
+    text: "Our own shiftlock run, gpt-4.1 → gpt-6-luna on 20 [ILLUSTRATIVE] support-bot requests: gpt-6-luna rejected 15 with HTTP 400. 7 set temperature (it accepts only the default, 1). 8 used function tools on /v1/chat/completions (OpenAI's error: use /v1/responses or set reasoning_effort to 'none'). The 5 it answered passed every check. Verdict: NO-GO.",
+    checked: "2026-12-21",
+    sources: [{ name: "shiftlock live run 20261221-083446-ac44c6" }],
+  },
   N10: {
     id: "N10",
     label: "verified",

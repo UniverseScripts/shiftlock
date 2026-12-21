@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { B612_Mono, Public_Sans } from "next/font/google";
+import { B612_Mono, JetBrains_Mono, Public_Sans } from "next/font/google";
 import Link from "next/link";
 import { Arrow, formatDate } from "@/components/Signage";
 import { BOARD_AS_OF } from "@/data/board";
@@ -7,6 +7,8 @@ import "./globals.css";
 
 const sans = Public_Sans({ subsets: ["latin"], variable: "--public-sans" });
 const mono = B612_Mono({ subsets: ["latin"], weight: ["400", "700"], variable: "--b612-mono" });
+// Code font for the editor, terminal and figures: B612 Mono leaves a gap after "." ("gpt-4. 1"); B612 stays on the board and signage.
+const code = JetBrains_Mono({ subsets: ["latin"], variable: "--code-mono" });
 
 export const metadata: Metadata = {
     title: "shiftlock · check the replacement model before the old one shuts down",
@@ -17,7 +19,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
     return (
-        <html lang="en" className={`${sans.variable} ${mono.variable}`}>
+        <html lang="en" className={`${sans.variable} ${mono.variable} ${code.variable}`}>
             <body className="flex min-h-screen flex-col">
                 <a href="#main" className="skip-link">Skip to content</a>
                 {children}

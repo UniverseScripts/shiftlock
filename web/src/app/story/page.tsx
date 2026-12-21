@@ -186,6 +186,7 @@ export default function StoryPage() {
                                 ) : (
                                     <p className="text-muted">No run in this recording.</p>
                                 )}
+                                <FactNote fact={FACTS.N17} />
                                 <FactNote fact={FACTS.N8} />
                                 <FactNote fact={FACTS.N7} />
                             </div>

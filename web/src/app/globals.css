@@ -19,7 +19,7 @@
 
 @theme inline {
     --font-sans: var(--public-sans), Arial, sans-serif;
-    --font-mono: var(--b612-mono), Consolas, monospace;
+    --font-mono: var(--code-mono), Consolas, monospace;
 }
 
 html {
