@@ -1,0 +1,9 @@
+# Python backend deploy (root = this repo): upload only what app.py needs.
+web/
+tests/
+demo-repo/
+recordings/
+.shiftlock/
+.venv/
+.github/
+planning/

@@ -1,0 +1,14 @@
+# Hand-kept list of announced shutdowns. Every entry needs the official source and the date it
+# was checked. `shiftlock watch` flags scanned models that appear here. Re-check before relying on it.
+
+- {model: gpt-4.1, provider: openai, shutdown_date: 2027-01-14, source: "https://developers.openai.com/api/docs/deprecations", checked: 2026-12-21}
+- {model: gpt-4.1-2025-04-14, provider: openai, shutdown_date: 2027-01-14, source: "https://developers.openai.com/api/docs/deprecations", checked: 2026-12-21}
+- {model: gpt-4.1-mini, provider: openai, shutdown_date: 2027-01-14, source: "https://developers.openai.com/api/docs/deprecations", checked: 2026-12-21}
+- {model: gpt-4.1-mini-2025-04-14, provider: openai, shutdown_date: 2027-01-14, source: "https://developers.openai.com/api/docs/deprecations", checked: 2026-12-21}
+- {model: gpt-4o, provider: openai, shutdown_date: 2027-01-14, source: "https://developers.openai.com/api/docs/deprecations", checked: 2026-12-21}
+- {model: gpt-4o-2024-08-06, provider: openai, shutdown_date: 2027-01-14, source: "https://developers.openai.com/api/docs/deprecations", checked: 2026-12-21}
+- {model: gpt-4o-2024-11-20, provider: openai, shutdown_date: 2027-01-14, source: "https://developers.openai.com/api/docs/deprecations", checked: 2026-12-21}
+- {model: gpt-4o-mini, provider: openai, shutdown_date: 2027-01-14, source: "https://developers.openai.com/api/docs/deprecations", checked: 2026-12-21}
+- {model: gpt-4o-mini-2024-07-18, provider: openai, shutdown_date: 2027-01-14, source: "https://developers.openai.com/api/docs/deprecations", checked: 2026-12-21}
+- {model: claude-opus-4-5-20251101, provider: anthropic, shutdown_date: 2027-01-22, source: "https://platform.claude.com/docs/en/about-claude/model-deprecations", checked: 2026-12-21}
+- {model: claude-opus-4-5, provider: anthropic, shutdown_date: 2027-01-22, source: "https://platform.claude.com/docs/en/about-claude/model-deprecations", checked: 2026-12-21}

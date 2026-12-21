@@ -1,0 +1,29 @@
+{
+  "root": "demo-repo",
+  "files": [
+    {
+      "path": ".env.example",
+      "content": "# [ILLUSTRATIVE] Copy to .env and fill in.\nOPENAI_API_KEY=\nOPENAI_MODEL=gpt-4.1\n"
+    },
+    {
+      "path": "AGENTS.md",
+      "content": "# Notes for coding agents (Codex)\n\nBefore changing any model ID in this repo, run:\n\n    shiftlock watch . --days 60 --run\n\nPaste the verdict into the pull request. Do not switch models on a NO-GO verdict.\n"
+    },
+    {
+      "path": "README.md",
+      "content": "# demo-repo [ILLUSTRATIVE]\n\nA tiny support-bot app used by the shiftlock hackathon demo. It hardcodes `gpt-4.1`, which OpenAI\nshuts down on 14 January 2027 (https://developers.openai.com/api/docs/deprecations).\nNot a real product; nothing here is deployed.\n"
+    },
+    {
+      "path": "app.py",
+      "content": "\"\"\"[ILLUSTRATIVE] Support bot: classifies tickets and looks up orders.\"\"\"\n\nfrom openai import OpenAI\n\nclient = OpenAI()\nMODEL = \"gpt-4.1\"\n\n\ndef classify(ticket: str) -> str:\n    response = client.chat.completions.create(\n        model=MODEL,\n        temperature=0,\n        messages=[\n            {\"role\": \"system\", \"content\": \"Classify the ticket. Reply with JSON only.\"},\n            {\"role\": \"user\", \"content\": ticket},\n        ],\n        response_format={\"type\": \"json_object\"},\n    )\n    return response.choices[0].message.content or \"{}\"\n"
+    },
+    {
+      "path": "config/models.yaml",
+      "content": "# [ILLUSTRATIVE] Model routing for the support bot.\nclassifier: gpt-4.1\nsummarizer: gpt-4.1\nfallback: gpt-4o-mini\n"
+    },
+    {
+      "path": "web/summarize.ts",
+      "content": "// [ILLUSTRATIVE] Summarises a support thread for the agent dashboard.\nimport OpenAI from \"openai\";\n\nconst client = new OpenAI();\n\nexport async function summarize(thread: string): Promise<string> {\n  const response = await client.chat.completions.create({\n    model: \"gpt-4.1\",\n    max_tokens: 200,\n    messages: [{ role: \"user\", content: `Summarise this thread:\\n${thread}` }],\n  });\n  return response.choices[0].message.content ?? \"\";\n}\n"
+    }
+  ]
+}

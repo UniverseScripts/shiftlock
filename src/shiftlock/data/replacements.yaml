@@ -1,0 +1,14 @@
+# Hand-kept: the replacement each provider recommends for a retiring model, with the source.
+# `shiftlock watch --run` uses it as the candidate model.
+
+gpt-4.1: {replacement: gpt-6-luna, source: "https://developers.openai.com/api/docs/deprecations", checked: 2026-12-21}
+gpt-4.1-2025-04-14: {replacement: gpt-6-luna, source: "https://developers.openai.com/api/docs/deprecations", checked: 2026-12-21}
+gpt-4.1-mini: {replacement: gpt-6-luna, source: "https://developers.openai.com/api/docs/deprecations", checked: 2026-12-21}
+gpt-4.1-mini-2025-04-14: {replacement: gpt-6-luna, source: "https://developers.openai.com/api/docs/deprecations", checked: 2026-12-21}
+gpt-4o: {replacement: gpt-6-luna, source: "https://developers.openai.com/api/docs/deprecations", checked: 2026-12-21}
+gpt-4o-2024-08-06: {replacement: gpt-6-luna, source: "https://developers.openai.com/api/docs/deprecations", checked: 2026-12-21}
+gpt-4o-2024-11-20: {replacement: gpt-6-luna, source: "https://developers.openai.com/api/docs/deprecations", checked: 2026-12-21}
+gpt-4o-mini: {replacement: gpt-6-luna, source: "https://developers.openai.com/api/docs/deprecations", checked: 2026-12-21}
+gpt-4o-mini-2024-07-18: {replacement: gpt-6-luna, source: "https://developers.openai.com/api/docs/deprecations", checked: 2026-12-21}
+claude-opus-4-5-20251101: {replacement: claude-opus-5-5, source: "https://platform.claude.com/docs/en/about-claude/model-deprecations", checked: 2026-12-21}
+claude-opus-4-5: {replacement: claude-opus-5-5, source: "https://platform.claude.com/docs/en/about-claude/model-deprecations", checked: 2026-12-21}

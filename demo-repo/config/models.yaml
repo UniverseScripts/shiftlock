@@ -1,0 +1,4 @@
+# [ILLUSTRATIVE] Model routing for the support bot.
+classifier: gpt-4.1
+summarizer: gpt-4.1
+fallback: gpt-4o-mini

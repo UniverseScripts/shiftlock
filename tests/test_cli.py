@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from shiftlock import cli
+from shiftlock import checkrun, cli
 from shiftlock.domain import Completion, TestCase
 from shiftlock.errors import ExitCode, ProviderError
 from shiftlock.providers.base import provider_error
@@ -29,7 +29,7 @@ def answer(case: TestCase, model: str) -> Completion | ProviderError:
 
 def prepare(workspace: Path, monkeypatch: pytest.MonkeyPatch, responder: object = answer) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", FAKE_KEY)
-    monkeypatch.setattr(cli, "create_provider", lambda name: FakeProvider(responder))  # type: ignore[arg-type]
+    monkeypatch.setattr(checkrun, "create_provider", lambda name: FakeProvider(responder))  # type: ignore[arg-type]
     assert runner.invoke(cli.app, ["init"]).exit_code == 0
     config = Path("shiftlock.yaml").read_text(encoding="utf-8")
     config = config.replace("provider: anthropic", "provider: openai")
@@ -96,7 +96,7 @@ def test_unexpected_error_is_redacted(
     async def explode(*_: object, **__: object) -> None:
         raise RuntimeError(f"boom Authorization: Bearer {FAKE_KEY}")
 
-    monkeypatch.setattr(cli, "run_suite", explode)
+    monkeypatch.setattr(checkrun, "run_suite", explode)
     monkeypatch.setattr(sys, "argv", ["shiftlock", "--debug", "run", "--yes"])
     with pytest.raises(SystemExit) as exit_info:
         cli.main()

@@ -1,0 +1,9 @@
+node_modules
+.next
+out
+build
+.vercel
+*.tsbuildinfo
+next-env.d.ts
+__pycache__
+api/_vendor

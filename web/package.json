@@ -1,0 +1,30 @@
+{
+  "name": "shiftlock-hackathon-web",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "sync-demo": "node scripts/sync-demo.mjs",
+    "predev": "node scripts/sync-demo.mjs",
+    "dev": "next dev",
+    "prebuild": "node scripts/sync-demo.mjs",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint ."
+  },
+  "dependencies": {
+    "motion": "15.0.2",
+    "next": "16.5.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "4.3.5",
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "eslint": "10.17.0",
+    "eslint-config-next": "16.5.1",
+    "tailwindcss": "4.3.5",
+    "typescript": "6.0.3"
+  }
+}

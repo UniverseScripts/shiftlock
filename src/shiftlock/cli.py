@@ -1,26 +1,28 @@
-import asyncio
+import json
 import secrets
 import traceback
+from datetime import date
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
 
 import typer
+import yaml
 
-from shiftlock.checks import evaluate_all
+from shiftlock.checkrun import CheckRun, config_for, load_cases, run_check, summarize
 from shiftlock.config import CONFIG_FILE, TEMPLATE, Config, load_config
-from shiftlock.domain import Decision, Role, TestCase
+from shiftlock.domain import Decision, TestCase
 from shiftlock.errors import ConfigError, ExitCode, ShiftlockError, SuiteImportError
 from shiftlock.estimate import estimate_run
 from shiftlock.importers.openai_jsonl import import_openai_jsonl
 from shiftlock.pricing import PriceTable, load_prices
-from shiftlock.providers import create_provider
-from shiftlock.providers.base import Provider
-from shiftlock.report import load_decision, new_run_id, write_run
-from shiftlock.runner import run_suite
-from shiftlock.security import configure_logging, ensure_workspace, redact
+from shiftlock.report import load_decision
+from shiftlock.scan import scan_path
+from shiftlock.security import WORKSPACE, configure_logging, ensure_workspace, redact, write_private_file
 from shiftlock.suite import load_suite, save_suite
-from shiftlock.verdict import decide
+from shiftlock.watch import find_alerts, watch_report
+
+WATCH_DIR = WORKSPACE / "watch"
 
 app = typer.Typer(
     help="Check whether your own prompts still work before you switch LLM models.",
@@ -133,26 +135,112 @@ def run(
     if not yes and not typer.confirm("Run now? This calls the provider APIs with your keys"):
         raise typer.Exit(ExitCode.GO)
 
-    providers: dict[str, Provider] = {}
-    for target in (config.baseline, config.candidate):
-        providers.setdefault(target.provider, create_provider(target.provider))
-    by_role = {Role.BASELINE: providers[config.baseline.provider], Role.CANDIDATE: providers[config.candidate.provider]}
-
-    outcome = asyncio.run(run_suite(cases, config, by_role, prices))
-    check_results = evaluate_all(cases, outcome.results, config.checks)
-    verdict = decide(cases, outcome.results, check_results, config.thresholds, config.samples_per_case)
-    directory = write_run(new_run_id(), config, outcome.results, check_results, verdict, outcome.cost_cap_reached)
-
-    typer.echo(f"\nVerdict: {verdict.decision.value.upper()}")
-    for reason in verdict.reasons:
-        typer.echo(f"  - {reason}")
-    if outcome.cost_cap_reached:
-        typer.echo(f"  - stopped early: max_cost_usd ${config.max_cost_usd} reached")
-    typer.echo(f"Report: {directory / 'report.html'}")
-
-    if outcome.cost_cap_reached and verdict.decision is not Decision.NO_GO:
+    result = run_check(config, cases, prices)
+    print_verdict(result)
+    if result.cost_cap_reached and result.verdict.decision is not Decision.NO_GO:
         raise typer.Exit(ExitCode.COST_CAP)
-    raise typer.Exit(DECISION_EXIT_CODES[verdict.decision] if verdict.decision in failing else ExitCode.GO)
+    decision = result.verdict.decision
+    raise typer.Exit(DECISION_EXIT_CODES[decision] if decision in failing else ExitCode.GO)
+
+
+def print_verdict(result: CheckRun) -> None:
+    typer.echo(f"\nVerdict: {result.verdict.decision.value.upper()}")
+    for reason in result.verdict.reasons:
+        typer.echo(f"  - {reason}")
+    if result.cost_cap_reached:
+        typer.echo(f"  - stopped early: max_cost_usd ${result.config.max_cost_usd} reached")
+    typer.echo(f"Report: {(result.directory / 'report.html').as_posix()}")
+
+
+@app.command()
+def scan(
+    path: Annotated[Path, typer.Argument(exists=True, help="File or folder to scan.")] = Path("."),
+    as_json: Annotated[bool, typer.Option("--json", help="Print JSON.")] = False,
+) -> None:
+    """Find model IDs in .py/.ts/.js/.yaml/.json and .env.example files. Never opens .env."""
+    files_scanned, hits = scan_path(path)
+    if as_json:
+        typer.echo(
+            json.dumps({"root": path.as_posix(), "files_scanned": files_scanned, "hits": [h.to_json() for h in hits]})
+        )
+        return
+    typer.echo(f"Scanned {files_scanned} file(s) in {path.as_posix()}: {len(hits)} model reference(s)")
+    for hit in hits:
+        typer.echo(f"  {hit.path}:{hit.line}  {hit.model}  ({hit.provider})")
+
+
+SEVERITY = [Decision.NO_GO, Decision.INCONCLUSIVE, Decision.CONDITIONAL, Decision.GO]
+
+
+@app.command()
+def watch(
+    path: Annotated[Path, typer.Argument(exists=True, help="File or folder to scan.")] = Path("."),
+    days: Annotated[int, typer.Option(min=0, help="Flag models shutting down within this many days.")] = 60,
+    run_checks: Annotated[
+        bool, typer.Option("--run", help="Check each retiring model against its replacement.")
+    ] = False,
+    model: Annotated[list[str] | None, typer.Option(help="With --run, only check these models.")] = None,
+    suite: Annotated[Path, typer.Option(help="Suite for --run: a saved suite or OpenAI JSONL.")] = Path(
+        ".shiftlock/suites/default.jsonl"
+    ),
+    max_cost_usd: Annotated[float, typer.Option(min=0.01, help="Spend cap per check with --run.")] = 1.0,
+    as_json: Annotated[bool, typer.Option("--json", help="Print one JSON report.")] = False,
+    out: Annotated[Path | None, typer.Option(help="Also write the JSON report to this file (UTF-8).")] = None,
+) -> None:
+    """Flag scanned models that shut down soon; with --run, test their replacement on your suite."""
+    today = date.today()
+    files_scanned, hits = scan_path(path)
+    alerts = find_alerts(hits, today, days)
+
+    def say(text: str) -> None:
+        if not as_json:
+            typer.echo(text)
+
+    say(f"Scanned {files_scanned} file(s): {len(hits)} model reference(s)")
+    if not alerts:
+        say(f"Nothing shuts down within {days} days.")
+    else:
+        say(f"Shutting down within {days} days:")
+    for alert in alerts:
+        target = f"-> {alert.replacement}" if alert.replacement else "(no replacement listed)"
+        say(f"  {alert.model}  shuts down {alert.shutdown_date} ({alert.days_left} days)  {target}  [{alert.source}]")
+        say(f"     used at {', '.join(alert.locations)}")
+
+    runs: list[dict[str, object]] = []
+    decisions: list[Decision] = []
+    if run_checks and alerts:
+        cases = load_cases(suite)
+        prices = load_prices()
+        for alert in alerts:
+            if model and alert.model not in model:
+                continue
+            if alert.replacement is None or alert.provider not in ("openai", "anthropic"):
+                say(f"  skipped {alert.model}: no supported replacement to test")
+                continue
+            config = config_for(alert.provider, alert.model, alert.replacement, suite, len(cases), max_cost_usd)
+            ensure_workspace()
+            write_private_file(
+                WATCH_DIR / f"{alert.model}.yaml", yaml.safe_dump(config.model_dump(mode="json"), sort_keys=False)
+            )
+            say(f"\nChecking {alert.model} -> {alert.replacement} on {len(cases)} case(s)...")
+            result = run_check(config, cases, prices)
+            if not as_json:
+                print_verdict(result)
+            runs.append(summarize(result))
+            decisions.append(result.verdict.decision)
+
+    if as_json or out:
+        report = json.dumps(watch_report(path.as_posix(), files_scanned, hits, alerts, today, days, runs), indent=2)
+        if out:
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(report + "\n", encoding="utf-8")
+            say(f"\nJSON report: {out.as_posix()}")
+        if as_json:
+            typer.echo(report)
+    if decisions:
+        worst = min(decisions, key=SEVERITY.index)
+        raise typer.Exit(DECISION_EXIT_CODES[worst])
+    raise typer.Exit(ExitCode.NO_GO if alerts else ExitCode.GO)
 
 
 @app.command()
