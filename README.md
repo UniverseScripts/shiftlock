@@ -12,7 +12,8 @@ shiftlock replays your real requests on the current model (baseline) and the rep
 ## Quick start
 
 ```bash
-uv tool install .                # from a clone; not on PyPI yet
+uv tool install shiftlock        # from PyPI, after the first release
+uv tool install .                # or from a clone
 shiftlock init                   # creates shiftlock.yaml and .shiftlock/
 shiftlock import requests.jsonl  # your own requests; nothing leaves your machine
 # edit shiftlock.yaml: set the baseline and candidate model IDs
