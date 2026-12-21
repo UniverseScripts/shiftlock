@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900" role="img" aria-labelledby="title desc">
+    <title id="title">Model shutdown and replay verdict</title>
+    <desc id="desc">The code uses gpt-4.1. Its shutdown is 14 January 2027. The recorded shiftlock run returned NO-GO because gpt-6-luna rejected 15 of 20 illustrative support-bot requests.</desc>
+    <rect width="1600" height="900" fill="#FFFFFF"/>
+
+    <!-- A request enters the departure board. -->
+    <path d="M109 168V278M109 505V634" stroke="#C9D1DB" stroke-width="4"/>
+    <rect x="72" y="95" width="74" height="74" rx="9" fill="#1749A4"/>
+    <path d="M95 120l-12 12 12 12m28-24 12 12-12 12m-8-30-12 36" fill="none" stroke="#FFFFFF" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="188" y="89" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="700" letter-spacing="2.5" fill="#1749A4">REQUEST</text>
+    <text x="184" y="175" font-family="Consolas, 'Courier New', monospace" font-size="72" font-weight="700" fill="#13233F">model: <tspan fill="#1749A4">"gpt-4.1"</tspan></text>
+    <path d="M97 220l12 12 12-12M97 582l12 12 12-12" fill="none" stroke="#4D5E73" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Each glyph remains part of its original model or date string. -->
+    <g role="group" aria-label="gpt-4.1   14 JAN 2027   NO-GO">
+        <rect x="60" y="254" width="1480" height="271" rx="18" fill="#1B1E22"/>
+        <text x="110" y="323" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="700" letter-spacing="3" fill="#C9D1DB">MODEL</text>
+        <text x="565" y="323" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="700" letter-spacing="3" fill="#C9D1DB">SHUTDOWN</text>
+        <text x="1255" y="323" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="700" letter-spacing="3" fill="#C9D1DB">VERDICT</text>
+        <g fill="#1B1E22" stroke="#C9D1DB" stroke-opacity=".45" stroke-width="1.8">
+            <rect x="110" y="354" width="54" height="119" rx="5"/>
+            <rect x="169" y="354" width="54" height="119" rx="5"/>
+            <rect x="228" y="354" width="54" height="119" rx="5"/>
+            <rect x="287" y="354" width="54" height="119" rx="5"/>
+            <rect x="346" y="354" width="54" height="119" rx="5"/>
+            <rect x="405" y="354" width="54" height="119" rx="5"/>
+            <rect x="464" y="354" width="54" height="119" rx="5"/>
+            <rect x="565" y="354" width="54" height="119" rx="5"/>
+            <rect x="624" y="354" width="54" height="119" rx="5"/>
+            <rect x="683" y="354" width="54" height="119" rx="5"/>
+            <rect x="742" y="354" width="54" height="119" rx="5"/>
+            <rect x="801" y="354" width="54" height="119" rx="5"/>
+            <rect x="860" y="354" width="54" height="119" rx="5"/>
+            <rect x="919" y="354" width="54" height="119" rx="5"/>
+            <rect x="978" y="354" width="54" height="119" rx="5"/>
+            <rect x="1037" y="354" width="54" height="119" rx="5"/>
+            <rect x="1096" y="354" width="54" height="119" rx="5"/>
+            <rect x="1155" y="354" width="54" height="119" rx="5"/>
+        </g>
+        <text x="137" y="437" font-family="Consolas, 'Courier New', monospace" font-size="72" font-weight="700" text-anchor="middle" fill="#FFC20E" xml:space="preserve" aria-label="gpt-4.1">g<tspan x="196">p</tspan><tspan x="255">t</tspan><tspan x="314">-</tspan><tspan x="373">4</tspan><tspan x="432">.</tspan><tspan x="491">1</tspan></text>
+        <text x="592" y="437" font-family="Consolas, 'Courier New', monospace" font-size="72" font-weight="700" text-anchor="middle" fill="#FFC20E" xml:space="preserve" aria-label="14 JAN 2027">1<tspan x="651">4</tspan><tspan x="710"> </tspan><tspan x="769">J</tspan><tspan x="828">A</tspan><tspan x="887">N</tspan><tspan x="946"> </tspan><tspan x="1005">2</tspan><tspan x="1064">0</tspan><tspan x="1123">2</tspan><tspan x="1182">7</tspan></text>
+        <path d="M110 414h54M169 414h54M228 414h54M287 414h54M346 414h54M405 414h54M464 414h54M565 414h54M624 414h54M683 414h54M742 414h54M801 414h54M860 414h54M919 414h54M978 414h54M1037 414h54M1096 414h54M1155 414h54" stroke="#1B1E22" stroke-width="2.5"/>
+        <path d="M110 414h54M169 414h54M228 414h54M287 414h54M346 414h54M405 414h54M464 414h54M565 414h54M624 414h54M683 414h54M742 414h54M801 414h54M860 414h54M919 414h54M978 414h54M1037 414h54M1096 414h54M1155 414h54" stroke="#4D5E73" stroke-width="1"/>
+        <path d="M111 408v12m52-12v12M170 408v12m52-12v12M229 408v12m52-12v12M288 408v12m52-12v12M347 408v12m52-12v12M406 408v12m52-12v12M465 408v12m52-12v12M566 408v12m52-12v12M625 408v12m52-12v12M684 408v12m52-12v12M743 408v12m52-12v12M802 408v12m52-12v12M861 408v12m52-12v12M920 408v12m52-12v12M979 408v12m52-12v12M1038 408v12m52-12v12M1097 408v12m52-12v12M1156 408v12m52-12v12" stroke="#C9D1DB" stroke-width="3"/>
+        <rect x="1255" y="354" width="235" height="119" rx="7" fill="#AC2236"/>
+        <text x="1372.5" y="434" font-family="Consolas, 'Courier New', monospace" font-size="61" font-weight="700" text-anchor="middle" fill="#FFFFFF">NO-GO</text>
+    </g>
+
+    <!-- The requests are illustrative. The result is from the recorded run. -->
+    <rect x="72" y="625" width="74" height="74" rx="9" fill="#1749A4"/>
+    <path d="m89 648 14 14-14 14m21 0h18" stroke="#FFFFFF" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="188" y="639" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="700" letter-spacing="2.5" fill="#1749A4">RECORDED REPLAY</text>
+    <text x="1528" y="639" font-family="Arial, Helvetica, sans-serif" font-size="24" text-anchor="end" fill="#4D5E73">[ILLUSTRATIVE] support-bot requests</text>
+    <text x="186" y="706" font-family="Consolas, 'Courier New', monospace" font-size="39" font-weight="700" fill="#13233F" xml:space="preserve">Verdict: <tspan fill="#AC2236">NO-GO</tspan> · 15 of 20 requests rejected by gpt-6-luna</text>
+
+    <path d="M72 791H1528" stroke="#C9D1DB" stroke-width="2"/>
+    <text x="72" y="848" font-family="Arial, Helvetica, sans-serif" font-size="26" fill="#4D5E73"><tspan font-weight="700">Sources</tspan>  OpenAI API deprecations · shiftlock recorded run, <tspan font-family="Consolas, 'Courier New', monospace">21 Dec 2026</tspan></text>
+    <text x="1528" y="848" font-family="Arial, Helvetica, sans-serif" font-size="26" text-anchor="end" fill="#4D5E73">checked <tspan font-family="Consolas, 'Courier New', monospace">2026-12-21</tspan></text>
+</svg>

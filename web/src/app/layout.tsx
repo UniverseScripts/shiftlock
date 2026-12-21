@@ -30,7 +30,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
                                 Open-source CLI · built at the Codex hackathon,{" "}
                                 <time className="whitespace-nowrap" dateTime={BOARD_AS_OF}>{formatDate(BOARD_AS_OF)}</time>
                             </p>
-                            <p>The Dot (ChatGPT assistant) is a concept, not a live integration.</p>
+                            <p>shiftlock runs inside ChatGPT as an MCP plugin. The scheduled Dot alert is still a concept.</p>
                         </div>
                         <Link className="sign-link" href="/story#sources">
                             Sources <Arrow />

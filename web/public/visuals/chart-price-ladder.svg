@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 675" width="1200" height="675" role="img" aria-labelledby="title desc">
+    <title id="title">Monthly tool prices</title>
+    <desc id="desc">Selected public USD prices. LLM Status costs $5 per year, plotted at its monthly equivalent. Grafana Cloud costs $0 or $19 plus usage. Langfuse and Regrada each list $29. EvalShift lists $49 and $199. Hollow points are the proposed Detect Drift prices of $19 and $79, not on sale.</desc>
+    <rect width="1200" height="675" fill="#FFFFFF"/>
+    <g transform="translate(54 44)" aria-hidden="true">
+        <rect width="52" height="52" rx="7" fill="#1749A4"/>
+        <g fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M10 12h17l16 16-15 15-18-18Z"/>
+            <circle cx="18" cy="19" r="2.7"/>
+        </g>
+    </g>
+    <text x="125" y="85" font-family="Arial, Helvetica, sans-serif" font-size="44" font-weight="700" letter-spacing="-1.15" fill="#13233F">Monthly tool prices</text>
+    <text x="1146" y="79" font-family="Arial, Helvetica, sans-serif" font-size="24" text-anchor="end" fill="#4D5E73">Public list prices, checked <tspan font-family="Consolas, 'Courier New', monospace">Dec 2026</tspan></text>
+
+    <!-- Linear monthly scale. The annual rate is divided by the months in a year
+         before plotting. The hollow points are supplied proposals. -->
+    <path d="M291 135V566" stroke="#C9D1DB" stroke-width="2"/>
+    <text x="54" y="173" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="700" fill="#13233F">LLM Status</text>
+    <path d="M291 164H1126.8" stroke="#C9D1DB" stroke-width="2"/>
+    <rect x="304.75" y="148" width="109" height="32" fill="#FFFFFF"/>
+    <circle cx="292.75" cy="164" r="11" fill="#1749A4" stroke="#1749A4" stroke-width="4"/>
+    <text x="312.75" y="174" font-family="Consolas, 'Courier New', monospace" font-size="29" font-weight="700" fill="#13233F">$5/yr</text>
+
+    <text x="54" y="246" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="700" fill="#13233F">Grafana Cloud</text>
+    <path d="M291 237H1126.8" stroke="#C9D1DB" stroke-width="2"/>
+    <rect x="303" y="221" width="65" height="32" fill="#FFFFFF"/>
+    <circle cx="291" cy="237" r="11" fill="#1749A4" stroke="#1749A4" stroke-width="4"/>
+    <text x="311" y="247" font-family="Consolas, 'Courier New', monospace" font-size="29" font-weight="700" fill="#13233F">$0</text>
+    <rect x="382.8" y="221" width="178" height="32" fill="#FFFFFF"/>
+    <circle cx="370.8" cy="237" r="11" fill="#1749A4" stroke="#1749A4" stroke-width="4"/>
+    <text x="390.8" y="247" font-family="Consolas, 'Courier New', monospace" font-size="29" font-weight="700" fill="#13233F">$19<tspan font-family="Arial, Helvetica, sans-serif" font-weight="400" font-size="24"> + usage</tspan></text>
+
+    <text x="54" y="319" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="700" fill="#13233F">Langfuse</text>
+    <path d="M291 310H1126.8" stroke="#C9D1DB" stroke-width="2"/>
+    <rect x="424.8" y="294" width="80" height="32" fill="#FFFFFF"/>
+    <circle cx="412.8" cy="310" r="11" fill="#1749A4" stroke="#1749A4" stroke-width="4"/>
+    <text x="432.8" y="320" font-family="Consolas, 'Courier New', monospace" font-size="29" font-weight="700" fill="#13233F">$29</text>
+
+    <text x="54" y="392" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="700" fill="#13233F">Regrada</text>
+    <path d="M291 383H1126.8" stroke="#C9D1DB" stroke-width="2"/>
+    <rect x="424.8" y="367" width="80" height="32" fill="#FFFFFF"/>
+    <circle cx="412.8" cy="383" r="11" fill="#1749A4" stroke="#1749A4" stroke-width="4"/>
+    <text x="432.8" y="393" font-family="Consolas, 'Courier New', monospace" font-size="29" font-weight="700" fill="#13233F">$29</text>
+
+    <text x="54" y="465" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="700" fill="#13233F">EvalShift</text>
+    <path d="M291 456H1126.8" stroke="#C9D1DB" stroke-width="2"/>
+    <rect x="508.8" y="440" width="80" height="32" fill="#FFFFFF"/>
+    <circle cx="496.8" cy="456" r="11" fill="#1749A4" stroke="#1749A4" stroke-width="4"/>
+    <text x="516.8" y="466" font-family="Consolas, 'Courier New', monospace" font-size="29" font-weight="700" fill="#13233F">$49</text>
+    <rect x="1019.8" y="440" width="99" height="32" fill="#FFFFFF"/>
+    <circle cx="1126.8" cy="456" r="11" fill="#1749A4" stroke="#1749A4" stroke-width="4"/>
+    <text x="1103.8" y="466" font-family="Consolas, 'Courier New', monospace" font-size="29" font-weight="700" text-anchor="end" fill="#13233F">$199</text>
+
+    <text x="54" y="536" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="700" fill="#13233F">Detect Drift</text>
+    <text x="54" y="566" font-family="Arial, Helvetica, sans-serif" font-size="20" fill="#4D5E73">proposed, not on sale</text>
+    <path d="M291 538H1126.8" stroke="#C9D1DB" stroke-width="2"/>
+    <rect x="382.8" y="522" width="80" height="32" fill="#FFFFFF"/>
+    <circle cx="370.8" cy="538" r="11" fill="#FFFFFF" stroke="#1749A4" stroke-width="4"/>
+    <text x="390.8" y="548" font-family="Consolas, 'Courier New', monospace" font-size="29" font-weight="700" fill="#13233F">$19</text>
+    <rect x="634.8" y="522" width="80" height="32" fill="#FFFFFF"/>
+    <circle cx="622.8" cy="538" r="11" fill="#FFFFFF" stroke="#1749A4" stroke-width="4"/>
+    <text x="642.8" y="548" font-family="Consolas, 'Courier New', monospace" font-size="29" font-weight="700" fill="#13233F">$79</text>
+
+    <path d="M54 603H1146" stroke="#C9D1DB" stroke-width="2"/>
+    <text x="54" y="646" font-family="Arial, Helvetica, sans-serif" font-size="21" fill="#4D5E73"><tspan font-weight="700">Sources</tspan>  Vendor price lists · Detect Drift proposal from shiftlock notes</text>
+    <text x="1146" y="646" font-family="Arial, Helvetica, sans-serif" font-size="21" text-anchor="end" fill="#4D5E73">checked <tspan font-family="Consolas, 'Courier New', monospace">2026-12-21</tspan></text>
+</svg>

@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 675" width="1200" height="675" role="img" aria-labelledby="title desc">
+    <title id="title">Multiple model providers</title>
+    <desc id="desc">92% of surveyed AI leaders reported using multiple model providers in production or pilot. Stacklok surveyed 520 technical leaders in the US and Canada in September 2026.</desc>
+    <rect width="1200" height="675" fill="#FFFFFF"/>
+    <g transform="translate(54 44)" aria-hidden="true">
+        <rect width="52" height="52" rx="7" fill="#1749A4"/>
+        <g fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 26h6c12 0 7-12 17-12h6m-6-6 6 6-6 6M18 26c12 0 7 12 17 12h6m-6-6 6 6-6 6"/>
+        </g>
+    </g>
+    <text x="125" y="85" font-family="Arial, Helvetica, sans-serif" font-size="44" font-weight="700" letter-spacing="-1.15" fill="#13233F">Multiple model providers</text>
+    <text x="1146" y="79" font-family="Arial, Helvetica, sans-serif" font-size="19" font-weight="700" text-anchor="end" letter-spacing="1.9" fill="#1749A4">ENTERPRISE SURVEY</text>
+
+    <g fill="#1B1E22" aria-hidden="true">
+        <rect x="54" y="143" width="120" height="175" rx="7"/>
+        <rect x="181" y="143" width="120" height="175" rx="7"/>
+        <rect x="308" y="143" width="120" height="175" rx="7"/>
+    </g>
+    <text x="114" y="276" font-family="Consolas, 'Courier New', monospace" font-size="144" font-weight="700" text-anchor="middle" fill="#FFFFFF" aria-label="92%">9<tspan x="241">2</tspan><tspan x="368">%</tspan></text>
+    <path d="M54 230H174M181 230H301M308 230H428" stroke="#1B1E22" stroke-width="4" aria-hidden="true"/>
+    <path d="M54 230H174M181 230H301M308 230H428" stroke="#4D5E73" stroke-width="1" aria-hidden="true"/>
+    <text x="475" y="190" font-family="Arial, Helvetica, sans-serif" font-size="41" font-weight="700" letter-spacing="-0.8" fill="#13233F">of surveyed AI leaders reported</text>
+    <text x="475" y="243" font-family="Arial, Helvetica, sans-serif" font-size="41" font-weight="700" letter-spacing="-0.8" fill="#13233F">using multiple model providers</text>
+    <text x="475" y="296" font-family="Arial, Helvetica, sans-serif" font-size="41" font-weight="700" letter-spacing="-0.8" fill="#13233F">in production or pilot.</text>
+
+    <!-- The filled width expresses the published percentage directly. -->
+    <rect x="54" y="361" width="1092" height="21" fill="#C9D1DB"/>
+    <rect x="54" y="361" width="1004.64" height="21" fill="#1749A4"/>
+
+    <text x="54" y="434" font-family="Arial, Helvetica, sans-serif" font-size="19" font-weight="700" letter-spacing="1.6" fill="#1749A4">SURVEY QUESTION</text>
+    <text x="54" y="474" font-family="Arial, Helvetica, sans-serif" font-size="25" fill="#13233F">How many different model providers does your organization use in production or pilot today?</text>
+    <path d="M54 510H1146" stroke="#C9D1DB" stroke-width="2"/>
+    <text x="54" y="551" font-family="Arial, Helvetica, sans-serif" font-size="23" fill="#13233F"><tspan font-weight="700">Source  Stacklok</tspan>  ·  State of AI Architecture <tspan font-family="Consolas, 'Courier New', monospace">2026</tspan></text>
+    <text x="1146" y="551" font-family="Arial, Helvetica, sans-serif" font-size="22" text-anchor="end" fill="#4D5E73">Surveyed <tspan font-family="Consolas, 'Courier New', monospace">Sep 2026</tspan></text>
+    <text x="54" y="593" font-family="Arial, Helvetica, sans-serif" font-size="22" fill="#4D5E73"><tspan font-family="Consolas, 'Courier New', monospace" font-weight="700">n = 520</tspan> technical leaders in the US and Canada</text>
+    <text x="1146" y="593" font-family="Arial, Helvetica, sans-serif" font-size="22" text-anchor="end" fill="#4D5E73">Stacklok findings published <tspan font-family="Consolas, 'Courier New', monospace">13 Oct 2026</tspan></text>
+    <text x="54" y="635" font-family="Arial, Helvetica, sans-serif" font-size="22" fill="#4D5E73">https://stacklok.com/resources/state-of-ai-architecture-<tspan font-family="Consolas, 'Courier New', monospace">2026</tspan>/</text>
+    <text x="1146" y="635" font-family="Arial, Helvetica, sans-serif" font-size="22" text-anchor="end" fill="#4D5E73">checked <tspan font-family="Consolas, 'Courier New', monospace">2026-12-21</tspan></text>
+</svg>

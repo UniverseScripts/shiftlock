@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 675" width="1200" height="675" role="img" aria-labelledby="title desc">
+    <title id="title">Switching language models</title>
+    <desc id="desc">55% of surveyed enterprise CIOs had switched language models at least once. Dataiku published these findings on 16 Apr 2026 from a survey of 600 enterprise CIOs worldwide.</desc>
+    <rect width="1200" height="675" fill="#FFFFFF"/>
+    <g transform="translate(54 44)" aria-hidden="true">
+        <rect width="52" height="52" rx="7" fill="#1749A4"/>
+        <g fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M10 19h32l-8-8m8 22H10l8 8"/>
+        </g>
+    </g>
+    <text x="125" y="85" font-family="Arial, Helvetica, sans-serif" font-size="44" font-weight="700" letter-spacing="-1.15" fill="#13233F">Switching language models</text>
+    <text x="1146" y="79" font-family="Arial, Helvetica, sans-serif" font-size="19" font-weight="700" text-anchor="end" letter-spacing="1.9" fill="#1749A4">ENTERPRISE SURVEY</text>
+
+    <g fill="#1B1E22" aria-hidden="true">
+        <rect x="54" y="143" width="120" height="175" rx="7"/>
+        <rect x="181" y="143" width="120" height="175" rx="7"/>
+        <rect x="308" y="143" width="120" height="175" rx="7"/>
+    </g>
+    <text x="114" y="276" font-family="Consolas, 'Courier New', monospace" font-size="144" font-weight="700" text-anchor="middle" fill="#FFFFFF" aria-label="55%">5<tspan x="241">5</tspan><tspan x="368">%</tspan></text>
+    <path d="M54 230H174M181 230H301M308 230H428" stroke="#1B1E22" stroke-width="4" aria-hidden="true"/>
+    <path d="M54 230H174M181 230H301M308 230H428" stroke="#4D5E73" stroke-width="1" aria-hidden="true"/>
+    <text x="475" y="190" font-family="Arial, Helvetica, sans-serif" font-size="41" font-weight="700" letter-spacing="-0.8" fill="#13233F">of surveyed enterprise CIOs</text>
+    <text x="475" y="243" font-family="Arial, Helvetica, sans-serif" font-size="41" font-weight="700" letter-spacing="-0.8" fill="#13233F">had switched language models</text>
+    <text x="475" y="296" font-family="Arial, Helvetica, sans-serif" font-size="41" font-weight="700" letter-spacing="-0.8" fill="#13233F">at least once.</text>
+
+    <!-- The filled width expresses the published percentage directly. -->
+    <rect x="54" y="361" width="1092" height="21" fill="#C9D1DB"/>
+    <rect x="54" y="361" width="600.6" height="21" fill="#1749A4"/>
+
+    <text x="54" y="434" font-family="Arial, Helvetica, sans-serif" font-size="19" font-weight="700" letter-spacing="1.6" fill="#1749A4">PUBLISHED METRIC</text>
+    <text x="54" y="474" font-family="Arial, Helvetica, sans-serif" font-size="25" fill="#13233F">Fifty-five percent of CIOs say they have already switched LLMs at least once</text>
+    <path d="M54 510H1146" stroke="#C9D1DB" stroke-width="2"/>
+    <text x="54" y="551" font-family="Arial, Helvetica, sans-serif" font-size="23" fill="#13233F"><tspan font-weight="700">Source  Dataiku</tspan>  ·  <tspan font-family="Consolas, 'Courier New', monospace">7</tspan> Career-Making AI Decisions for CIOs in <tspan font-family="Consolas, 'Courier New', monospace">2026</tspan></text>
+    <text x="1146" y="551" font-family="Arial, Helvetica, sans-serif" font-size="22" text-anchor="end" fill="#4D5E73">Findings published <tspan font-family="Consolas, 'Courier New', monospace">16 Apr 2026</tspan></text>
+    <text x="54" y="593" font-family="Arial, Helvetica, sans-serif" font-size="22" fill="#4D5E73"><tspan font-family="Consolas, 'Courier New', monospace" font-weight="700">n = 600</tspan> enterprise CIOs worldwide  ·  Survey by The Harris Poll</text>
+    <text x="54" y="635" font-family="Arial, Helvetica, sans-serif" font-size="22" fill="#4D5E73">https://www.dataiku.com/blog/ai-switching-problem</text>
+    <text x="1146" y="635" font-family="Arial, Helvetica, sans-serif" font-size="22" text-anchor="end" fill="#4D5E73">checked <tspan font-family="Consolas, 'Courier New', monospace">2026-12-21</tspan></text>
+</svg>

@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 675" width="1200" height="675" role="img" aria-labelledby="title desc">
+    <title id="title">Scheduled model shutdowns</title>
+    <desc id="desc">Timeline from December 2026 through April 2027. Today is 21 Dec 2026. On 14 Jan 2027, gpt-4.1, gpt-4.1-mini, gpt-4o and gpt-4o-mini shut down. OpenAI recommends gpt-6-luna. On 22 Jan 2027, claude-opus-4-5-20251101 retires. Anthropic recommends claude-opus-5-5.</desc>
+    <rect width="1200" height="675" fill="#FFFFFF"/>
+    <g transform="translate(54 44)" aria-hidden="true">
+        <rect width="52" height="52" rx="7" fill="#1749A4"/>
+        <g fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="11" y="14" width="30" height="27" rx="3"/>
+            <path d="M18 10v8m16-8v8M11 23h30M19 30h4m6 0h4M19 35h4"/>
+        </g>
+    </g>
+    <text x="125" y="85" font-family="Arial, Helvetica, sans-serif" font-size="44" font-weight="700" letter-spacing="-1.15" fill="#13233F">Model shutdowns</text>
+    <text x="1146" y="81" font-family="Consolas, 'Courier New', monospace" font-size="27" text-anchor="end" fill="#4D5E73">Dec 2026 – Apr 2027</text>
+
+    <!-- The axis spans full calendar months at seven units per day. -->
+    <text x="180.5" y="169" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="700" text-anchor="middle" letter-spacing="2" fill="#4D5E73">DEC</text>
+    <text x="397.5" y="169" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="700" text-anchor="middle" letter-spacing="2" fill="#4D5E73">JAN</text>
+    <text x="604" y="169" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="700" text-anchor="middle" letter-spacing="2" fill="#4D5E73">FEB</text>
+    <text x="810.5" y="169" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="700" text-anchor="middle" letter-spacing="2" fill="#4D5E73">MAR</text>
+    <text x="1024" y="169" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="700" text-anchor="middle" letter-spacing="2" fill="#4D5E73">APR</text>
+    <g stroke="#C9D1DB" stroke-width="1.5" aria-hidden="true">
+        <path d="M79 198v7M86 198v7M93 198v7M100 198v7M107 198v7M114 198v7M121 198v14M128 198v7M135 198v7M142 198v7M149 198v7M156 198v7M163 198v7M170 198v14M177 198v7M184 198v7M191 198v7M198 198v7M205 198v7M212 198v7M219 198v14M226 198v7M233 198v7M240 198v7M247 198v7M254 198v7M261 198v7M268 198v14M275 198v7M282 198v7"/>
+        <path d="M296 198v7M303 198v7M310 198v7M317 198v7M324 198v7M331 198v7M338 198v14M345 198v7M352 198v7M359 198v7M366 198v7M373 198v7M380 198v7M387 198v14M394 198v7M401 198v7M408 198v7M415 198v7M422 198v7M429 198v7M436 198v14M443 198v7M450 198v7M457 198v7M464 198v7M471 198v7M478 198v7M485 198v14M492 198v7M499 198v7"/>
+        <path d="M513 198v7M520 198v7M527 198v7M534 198v7M541 198v7M548 198v7M555 198v14M562 198v7M569 198v7M576 198v7M583 198v7M590 198v7M597 198v7M604 198v14M611 198v7M618 198v7M625 198v7M632 198v7M639 198v7M646 198v7M653 198v14M660 198v7M667 198v7M674 198v7M681 198v7M688 198v7M695 198v7"/>
+        <path d="M709 198v7M716 198v7M723 198v7M730 198v7M737 198v7M744 198v7M751 198v14M758 198v7M765 198v7M772 198v7M779 198v7M786 198v7M793 198v7M800 198v14M807 198v7M814 198v7M821 198v7M828 198v7M835 198v7M842 198v7M849 198v14M856 198v7M863 198v7M870 198v7M877 198v7M884 198v7M891 198v7M898 198v14M905 198v7M912 198v7"/>
+        <path d="M926 198v7M933 198v7M940 198v7M947 198v7M954 198v7M961 198v7M968 198v14M975 198v7M982 198v7M989 198v7M996 198v7M1003 198v7M1010 198v7M1017 198v14M1024 198v7M1031 198v7M1038 198v7M1045 198v7M1052 198v7M1059 198v7M1066 198v14M1073 198v7M1080 198v7M1087 198v7M1094 198v7M1101 198v7M1108 198v7M1115 198v14M1122 198v7"/>
+    </g>
+    <path d="M72 199H1129M72 187v25M289 187v25M506 187v25M702 187v25M919 187v25M1129 187v25" fill="none" stroke="#4D5E73" stroke-width="3"/>
+    <path d="M212 201V240" stroke="#FFC20E" stroke-width="5"/>
+    <circle cx="212" cy="199" r="10" fill="#FFC20E" stroke="#13233F" stroke-width="3"/>
+    <rect x="74" y="236" width="276" height="48" rx="5" fill="#FFC20E"/>
+    <text x="212" y="268" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="700" text-anchor="middle" fill="#1B1E22">today: <tspan font-family="Consolas, 'Courier New', monospace">21 Dec 2026</tspan></text>
+    <!-- Shutdown markers are indexed by date, independent of the label widths. -->
+    <g fill="none" stroke="#4D5E73" stroke-width="2.5">
+        <path d="M380 199V297Q380 311 366 311H83Q69 311 69 325V338"/>
+        <path d="M436 199V297Q436 311 450 311H625Q639 311 639 325V338"/>
+    </g>
+    <g fill="#FFC20E" stroke="#13233F" stroke-width="3">
+        <path d="M380 185l14 14-14 14-14-14Z"/>
+        <path d="M436 185l14 14-14 14-14-14Z"/>
+    </g>
+    <path d="M600 350V563" stroke="#C9D1DB" stroke-width="2"/>
+
+    <text x="54" y="385" font-family="Consolas, 'Courier New', monospace" font-size="39" font-weight="700" fill="#13233F">14 Jan 2027</text>
+    <text x="557" y="382" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="700" text-anchor="end" fill="#4D5E73">OpenAI</text>
+    <text x="54" y="438" font-family="Consolas, 'Courier New', monospace" font-size="29" fill="#13233F">gpt-4.1</text>
+    <text x="290" y="438" font-family="Consolas, 'Courier New', monospace" font-size="29" fill="#13233F">gpt-4.1-mini</text>
+    <text x="54" y="478" font-family="Consolas, 'Courier New', monospace" font-size="29" fill="#13233F">gpt-4o</text>
+    <text x="290" y="478" font-family="Consolas, 'Courier New', monospace" font-size="29" fill="#13233F">gpt-4o-mini</text>
+
+    <text x="624" y="385" font-family="Consolas, 'Courier New', monospace" font-size="39" font-weight="700" fill="#13233F">22 Jan 2027</text>
+    <text x="1146" y="382" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="700" text-anchor="end" fill="#4D5E73">Anthropic</text>
+    <text x="624" y="438" font-family="Consolas, 'Courier New', monospace" font-size="29" fill="#13233F">claude-opus-4-5-20251101</text>
+
+    <path d="M54 505H557M624 505H1146" stroke="#C9D1DB" stroke-width="2"/>
+    <g fill="none" stroke="#1749A4" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M208 546h25m-9-9 9 9-9 9M778 546h25m-9-9 9 9-9 9"/>
+    </g>
+    <text x="54" y="554" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="700" fill="#4D5E73">Replacement</text>
+    <text x="251" y="556" font-family="Consolas, 'Courier New', monospace" font-size="31" font-weight="700" fill="#1749A4">gpt-6-luna</text>
+    <text x="624" y="554" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="700" fill="#4D5E73">Replacement</text>
+    <text x="821" y="556" font-family="Consolas, 'Courier New', monospace" font-size="31" font-weight="700" fill="#1749A4">claude-opus-5-5</text>
+
+    <path d="M54 603H1146" stroke="#C9D1DB" stroke-width="2"/>
+    <text x="54" y="646" font-family="Arial, Helvetica, sans-serif" font-size="21" fill="#4D5E73"><tspan font-weight="700">Sources</tspan>  OpenAI API deprecations · Anthropic model deprecations</text>
+    <text x="1146" y="646" font-family="Arial, Helvetica, sans-serif" font-size="21" text-anchor="end" fill="#4D5E73">checked <tspan font-family="Consolas, 'Courier New', monospace">2026-12-21</tspan></text>
+</svg>

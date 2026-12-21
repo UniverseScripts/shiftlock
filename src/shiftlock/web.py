@@ -22,7 +22,7 @@ from typing import Any
 from urllib.parse import parse_qs
 from wsgiref.simple_server import WSGIServer, make_server
 
-from shiftlock import __version__
+from shiftlock import __version__, mcp
 from shiftlock.checkrun import config_for, load_cases, run_check, summarize
 from shiftlock.errors import ShiftlockError
 from shiftlock.pricing import load_prices
@@ -155,7 +155,7 @@ def report(query: str) -> str:
     return path.read_text(encoding="utf-8")
 
 
-def _body(environ: dict[str, Any]) -> dict[str, Any]:
+def _json(environ: dict[str, Any]) -> Any:
     try:
         length = int(environ.get("CONTENT_LENGTH") or 0)
     except ValueError:
@@ -164,9 +164,13 @@ def _body(environ: dict[str, Any]) -> dict[str, Any]:
         raise ApiError(413, "request too large")
     raw = environ["wsgi.input"].read(length) if length else b""
     try:
-        data = json.loads(raw or b"{}")
+        return json.loads(raw or b"{}")
     except json.JSONDecodeError as error:
         raise ApiError(400, "body must be JSON") from error
+
+
+def _body(environ: dict[str, Any]) -> dict[str, Any]:
+    data = _json(environ)
     if not isinstance(data, dict):
         raise ApiError(400, "body must be a JSON object")
     return data
@@ -183,7 +187,8 @@ REPORT_HEADERS = [
     ("X-Content-Type-Options", "nosniff"),
     ("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:"),
 ]
-STATUS = {200: "200 OK", 400: "400 Bad Request", 404: "404 Not Found", 405: "405 Method Not Allowed",
+STATUS = {200: "200 OK", 202: "202 Accepted", 400: "400 Bad Request", 404: "404 Not Found",
+          405: "405 Method Not Allowed",
           413: "413 Payload Too Large", 429: "429 Too Many Requests", 500: "500 Internal Server Error",
           502: "502 Bad Gateway", 503: "503 Service Unavailable"}  # fmt: skip
 
@@ -193,6 +198,8 @@ def app(environ: dict[str, Any], start_response: StartResponse) -> Iterable[byte
     method = environ.get("REQUEST_METHOD", "GET")
     route = environ.get("PATH_INFO", "").rstrip("/").rsplit("/", 1)[-1]
     try:
+        if route == "mcp":
+            return _mcp(environ, method, start_response)
         if route == "report" and method == "GET":
             html = report(environ.get("QUERY_STRING", "")).encode("utf-8")
             start_response(STATUS[200], list(REPORT_HEADERS))
@@ -214,6 +221,27 @@ def app(environ: dict[str, Any], start_response: StartResponse) -> Iterable[byte
     return [json.dumps(payload).encode("utf-8")]
 
 
+def _mcp(environ: dict[str, Any], method: str, start_response: StartResponse) -> Iterable[bytes]:
+    """MCP over Streamable HTTP, stateless: one JSON-RPC message per POST, answered as JSON."""
+    if method != "POST":
+        start_response(STATUS[405], [*JSON_HEADERS, ("Allow", "POST")])
+        return [json.dumps({"error": "POST JSON-RPC messages to this endpoint"}).encode("utf-8")]
+    message = _json(environ)
+    if isinstance(message, list):
+        reply: dict[str, Any] | None = {
+            "jsonrpc": "2.0",
+            "id": None,
+            "error": {"code": -32600, "message": "batches are not supported"},
+        }
+    else:
+        reply = mcp.handle(message)
+    if reply is None:
+        start_response(STATUS[202], list(JSON_HEADERS))
+        return [b""]
+    start_response(STATUS[200], list(JSON_HEADERS))
+    return [json.dumps(reply).encode("utf-8")]
+
+
 class _ThreadingServer(ThreadingMixIn, WSGIServer):
     daemon_threads = True
 
@@ -222,11 +250,18 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Run the shiftlock demo API locally.")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8787)
+    parser.add_argument("--codebase", help="Folder the MCP tools scan (default: the bundled demo repo).")
     args = parser.parse_args()
+    if args.codebase:
+        os.environ["SHIFTLOCK_CODEBASE"] = str(Path(args.codebase).resolve())  # absolute: run() changes directory
     logging.basicConfig(level=logging.INFO)
     with make_server(args.host, args.port, app, server_class=_ThreadingServer) as server:
         live = "on" if health()["live"] else "off (no OPENAI_API_KEY)"
         print(f"shiftlock demo API on http://{args.host}:{args.port}/api/py/health · live calls {live}")
+        print(
+            f"MCP endpoint: http://{args.host}:{args.port}/mcp · codebase: "
+            f"{os.environ.get('SHIFTLOCK_CODEBASE', 'bundled demo repo')}"
+        )
         server.serve_forever()
 
 

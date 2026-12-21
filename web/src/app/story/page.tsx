@@ -257,13 +257,17 @@ export default function StoryPage() {
                         <div className="grid items-center gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,0.6fr)]">
                             <div className="min-w-0 space-y-5 leading-relaxed text-muted">
                                 <p>
-                                    <strong className="text-ink">Concept.</strong> A ChatGPT assistant (a &ldquo;Dot&rdquo;) runs{" "}
-                                    <code className="text-sm font-bold text-ink">shiftlock watch --run</code> through Codex on a schedule,
-                                    using the repo&apos;s <code className="text-sm text-ink">AGENTS.md</code>. When a model you use is
-                                    retiring, it runs your suite on the replacement and messages you the verdict.
+                                    <strong className="text-ink">Live in ChatGPT.</strong> shiftlock is installed in ChatGPT as a plugin
+                                    backed by its own MCP server. On 21 Dec 2026 ChatGPT called both of its tools,{" "}
+                                    <code className="text-sm font-bold text-ink">check_retiring_models</code> and{" "}
+                                    <code className="text-sm font-bold text-ink">run_migration_check</code>, and answered with the
+                                    NO-GO verdict, the failures by cause and the files that use gpt-4.1.
                                 </p>
                                 <p>
-                                    This is a mock-up: no Dot integration is live.{" "}
+                                    <strong className="text-ink">Still a concept:</strong> a Dot that runs{" "}
+                                    <code className="text-sm font-bold text-ink">shiftlock watch --run</code> on a schedule every morning,
+                                    using the repo&apos;s <code className="text-sm text-ink">AGENTS.md</code>, and sends you the message on
+                                    the phone.{" "}
                                     {run && (recording.placeholder
                                         ? "The message on the phone uses placeholder data."
                                         : "The message on the phone uses the recorded run’s real verdict.")}

@@ -31,7 +31,8 @@ export function DotMessage({ run, alert }: { run: RunSummary; alert?: Alert }) {
 export function ConceptLabel({ placeholder, hasRun }: { placeholder?: boolean; hasRun: boolean }) {
     return (
         <p className="mx-auto mt-5 max-w-72 text-center text-[13px] leading-relaxed text-muted">
-            <strong className="block font-semibold text-ink">Concept: not a live integration.</strong>
+            <strong className="block font-semibold text-ink">Scheduled alert: a concept.</strong>
+            <span className="block">shiftlock&apos;s ChatGPT tools are live; this notification is a mock-up.</span>
             {hasRun && (placeholder
                 ? <span className="font-mono text-xs font-bold text-red">PLACEHOLDER DATA</span>
                 : "The verdict inside is real data.")}
