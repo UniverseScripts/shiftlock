@@ -1,52 +1,276 @@
 @import "tailwindcss";
 
-/* Dark IDE palette (GitHub-dark-like). No external fonts: system stacks only. */
 @theme {
-  --color-bg: #0b0f14;
-  --color-surface: #121821;
-  --color-surface-2: #0e131a;
-  --color-line: #232b36;
-  --color-ink: #e6edf3;
-  --color-muted: #8b98a5;
-  --color-amber: #f5a524;
-  --color-red: #f85149;
-  --color-green: #3fb950;
-  --color-blue: #58a6ff;
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+    --color-bg: #e9edf1;
+    --color-surface: #ffffff;
+    --color-surface-2: #f3f6f9;
+    --color-line: #c9d1db;
+    --color-ink: #13233f;
+    --color-muted: #4d5e73;
+    --color-board: #1b1e22;
+    --color-flap: #f3f1ea;
+    --color-departure: #ffc20e;
+    --color-blue: #1749a4;
+    --color-teal: #006e6a;
+    --color-red: #ac2236;
+    --color-green: #10623c;
+    --color-warning: #854000;
+}
+
+@theme inline {
+    --font-sans: var(--public-sans), Arial, sans-serif;
+    --font-mono: var(--b612-mono), Consolas, monospace;
 }
 
 html {
-  background: var(--color-bg);
-  color: var(--color-ink);
-  color-scheme: dark;
+    background: var(--color-bg);
+    color: var(--color-ink);
+    color-scheme: light;
+    scroll-padding-top: 1.5rem;
 }
 
 body {
-  font-family: var(--font-sans);
-  -webkit-font-smoothing: antialiased;
+    font-family: var(--public-sans), Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
 }
 
 ::selection {
-  background: color-mix(in srgb, var(--color-blue) 35%, transparent);
+    background: #c8ddff;
+    color: var(--color-ink);
+}
+
+@layer base {
+    :focus-visible {
+        outline: 3px solid #125cc4;
+        outline-offset: 3px;
+        box-shadow: 0 0 0 3px white;
+    }
+}
+
+button:enabled, summary {
+    cursor: pointer;
+}
+
+button:disabled {
+    cursor: not-allowed;
+}
+
+.skip-link {
+    position: absolute;
+    inset: 0 auto auto 1rem;
+    clip-path: inset(50%);
+    padding: 0.7rem 1rem;
+    background: var(--color-surface);
+    z-index: 50;
+}
+
+.skip-link:focus {
+    clip-path: none;
+}
+
+.concourse {
+    width: min(1240px, 100% - clamp(2rem, 9vw, 9rem));
+    margin-inline: auto;
+}
+
+.site-header {
+    border-bottom: 1px solid var(--color-line);
+}
+
+.site-header nav {
+    min-height: 4.75rem;
+}
+
+@media (min-width: 641px) {
+    .site-header nav {
+        display: grid;
+        grid-template-columns: 1fr auto 1fr;
+    }
+
+    .wordmark {
+        justify-self: start;
+    }
+
+    .github {
+        justify-self: end;
+    }
+}
+
+.wordmark {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 1.7rem;
+    font-weight: 820;
+    letter-spacing: -0.062em;
+    line-height: 1.2;
+}
+
+.as-of, .sign-link, .page-links {
+    display: flex;
+    align-items: center;
+    font-size: 0.9rem;
+    font-weight: 600;
+}
+
+.as-of {
+    gap: 0.25rem;
+    color: var(--color-muted);
+    font-weight: 450;
+}
+
+.as-of svg {
+    margin-right: 0.28rem;
+}
+
+.as-of time {
+    color: var(--color-ink);
+    font-weight: 600;
+}
+
+.sign-link {
+    gap: 0.4rem;
+    min-height: 2.5rem;
+    color: var(--color-ink);
+}
+
+.sign-link svg {
+    width: 1em;
+    height: 1em;
+}
+
+.sign-link:hover, .page-links a:hover {
+    color: var(--color-blue);
+    text-decoration: underline;
+    text-underline-offset: 0.3em;
+}
+
+.page-links {
+    gap: 2rem;
+    color: var(--color-muted);
+}
+
+.page-links a {
+    display: inline-flex;
+    min-height: 2.75rem;
+    align-items: center;
+}
+
+.page-links [aria-current] {
+    color: var(--color-ink);
+    box-shadow: inset 0 -2px currentColor;
+}
+
+@media (max-width: 640px) {
+    .site-header nav {
+        min-height: 4rem;
+        flex-wrap: wrap;
+        column-gap: 0.6rem;
+        row-gap: 0;
+    }
+
+    .wordmark {
+        font-size: 1.35rem;
+        gap: 0.35rem;
+    }
+
+    .wordmark img {
+        width: 1.4rem;
+    }
+
+    .sign-link, .page-links {
+        font-size: 0.8rem;
+        gap: 0.25rem;
+    }
+
+    .page-links {
+        gap: 0.85rem;
+    }
+
+    .as-of {
+        order: 3;
+        width: 100%;
+        padding-block: 0 0.65rem;
+        font-size: 0.8rem;
+    }
+
+    .site-header nav:has(.as-of) {
+        padding-top: 0.25rem;
+    }
+}
+
+@media (min-width: 1024px) and (max-height: 830px) {
+    .site-header nav {
+        min-height: 4rem;
+    }
+}
+
+.panel {
+    min-width: 0;
+    padding: clamp(1rem, 2vw, 1.5rem);
+    background: var(--color-surface);
+    border: 1px solid var(--color-line);
+    border-radius: 0.75rem;
+    box-shadow: 0 2px 3px #13233f05;
+    overflow-wrap: anywhere;
+}
+
+.citation {
+    color: var(--color-blue);
+    text-decoration: underline;
+    text-decoration-color: #849fcf;
+    text-underline-offset: 0.19em;
+}
+
+.citation:hover {
+    color: var(--color-ink);
+    text-decoration-color: currentColor;
+}
+
+.visual-slot {
+    background-color: var(--color-surface-2);
+    background-image: radial-gradient(#bcc9da9a 0.8px, transparent 0.9px);
+    background-size: 14px 14px;
+}
+
+.action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.75rem;
+    padding: 0.75rem 1rem;
+    min-height: 2.875rem;
+    background: var(--color-ink);
+    border: 1px solid var(--color-ink);
+    border-radius: 0.5rem;
+    color: white;
+    font-weight: 650;
+    font-size: 0.9rem;
+}
+
+.action.secondary {
+    background: transparent;
+    color: var(--color-ink);
+    border-color: #778699;
+}
+
+.action:hover {
+    background: var(--color-blue);
+    border-color: var(--color-blue);
+    color: white;
 }
 
 .scrollbar-thin {
-  scrollbar-width: thin;
-  scrollbar-color: var(--color-line) transparent;
+    scrollbar-width: thin;
+    scrollbar-color: #8191a5 transparent;
 }
 
-@keyframes blink {
-  50% {
-    opacity: 0;
-  }
-}
-.caret {
-  animation: blink 1s step-end infinite;
-}
+@media (prefers-reduced-motion: no-preference) {
+    .caret {
+        animation: blink 1s step-end infinite;
+    }
 
-@media (prefers-reduced-motion: reduce) {
-  .caret {
-    animation: none;
-  }
+    @keyframes blink {
+        50% { opacity: 0; }
+    }
 }

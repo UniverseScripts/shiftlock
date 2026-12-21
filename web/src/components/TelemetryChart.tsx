@@ -23,80 +23,84 @@ const failed = (c?: Call) => !!c && c.outcome === "error";
 export function TelemetryChart({ calls }: { calls: Call[] }) {
   const data = pairs(calls);
   if (data.length === 0) return <p className="text-sm text-muted">No calls recorded.</p>;
-  const W = 760;
-  const H = 260;
-  const pad = { l: 48, r: 12, t: 16, b: 34 };
+  const H = 248;
+  const pad = { t: 14, b: 40 };
   const max = Math.max(1, ...calls.map((c) => c.latency_ms)) * 1.1;
-  const gw = (W - pad.l - pad.r) / data.length;
-  const bw = Math.max(3, Math.min(14, gw * 0.34));
   const y = (v: number) => pad.t + (H - pad.t - pad.b) * (1 - v / max);
   const ticks = [0, max / 2, max / 1.1];
   const rejected = data.filter((p) => failed(p.candidate)).length;
 
+  // Percentage widths keep every pair on screen. Text and the time axis stay in pixels.
+  const group = 100 / data.length;
+  const bar = Math.min(2, group * 0.34);
+  const labels = Math.ceil(data.length / 10);
+
   return (
-    <figure>
-      <svg
-        viewBox={`0 0 ${W} ${H}`}
-        className="w-full"
-        role="img"
-        aria-label={`Latency per test case: ${data.length} cases, ${rejected} candidate call(s) failed.`}
-      >
-        {ticks.map((t) => (
-          <g key={t}>
-            <line x1={pad.l} x2={W - pad.r} y1={y(t)} y2={y(t)} stroke="#232b36" strokeWidth={1} />
-            <text x={pad.l - 6} y={y(t) + 4} textAnchor="end" fontSize={10} fill="#8b98a5" fontFamily="ui-monospace, monospace">
-              {ms(t)}
-            </text>
-          </g>
-        ))}
-        {data.map((p, i) => {
-          const x0 = pad.l + i * gw + gw / 2;
-          const b = p.baseline;
-          const c = p.candidate;
-          return (
-            <g key={p.caseId}>
-              <title>
-                {`${p.caseId}: baseline ${b ? `${ms(b.latency_ms)} ${b.outcome}` : "n/a"}; candidate ${
-                  c ? `${ms(c.latency_ms)} ${c.outcome}${c.status_code ? ` (HTTP ${c.status_code})` : ""}` : "n/a"
-                }`}
-              </title>
-              {b && (
-                <rect x={x0 - bw - 1} y={y(b.latency_ms)} width={bw} height={y(0) - y(b.latency_ms)} rx={2} fill={failed(b) ? "#f85149" : "#58a6ff"} />
-              )}
-              {c && (
-                <rect x={x0 + 1} y={y(c.latency_ms)} width={bw} height={y(0) - y(c.latency_ms)} rx={2} fill={failed(c) ? "#f85149" : "#f5a524"} />
-              )}
-              {failed(c) && (
-                <text x={x0 + 1 + bw / 2} y={y(c!.latency_ms) - 4} textAnchor="middle" fontSize={11} fontWeight={700} fill="#f85149">
-                  ×
-                </text>
-              )}
-              <text x={x0} y={H - pad.b + 14} textAnchor="middle" fontSize={9} fill="#8b98a5" fontFamily="ui-monospace, monospace">
-                {i + 1}
-              </text>
+    <figure className="min-w-0">
+      <div className="mx-auto max-w-[62rem] pr-1 pl-16">
+        <svg
+          width="100%"
+          height={H}
+          className="overflow-visible font-mono text-[11px] sm:text-xs"
+          role="img"
+          aria-label={`Latency per test case: ${data.length} cases, ${rejected} candidate call(s) failed.`}
+        >
+          {ticks.map((t) => (
+            <g key={t}>
+              <line x1="0" x2="100%" y1={y(t)} y2={y(t)} stroke="var(--color-line)" />
+              <text x="-7" y={y(t) + 4} textAnchor="end" fill="var(--color-muted)">{ms(t)}</text>
             </g>
-          );
-        })}
-        <text x={pad.l} y={H - 4} fontSize={10} fill="#8b98a5">
-          test case →
-        </text>
-      </svg>
-      <figcaption className="mt-2 flex flex-wrap items-center gap-4 text-xs text-muted">
+          ))}
+          {data.map((p, i) => {
+            const center = (i + 0.5) * group;
+            const b = p.baseline;
+            const c = p.candidate;
+            return (
+              <g key={p.caseId}>
+                <title>
+                  {`${p.caseId}: baseline ${b ? `${ms(b.latency_ms)} ${b.outcome}` : "n/a"}; candidate ${
+                    c ? `${ms(c.latency_ms)} ${c.outcome}${c.status_code ? ` (HTTP ${c.status_code})` : ""}` : "n/a"
+                  }`}
+                </title>
+                {b && (
+                  <rect x={`${center - bar * 1.1}%`} y={y(b.latency_ms)} width={`${bar}%`}
+                    height={y(0) - y(b.latency_ms)} rx={1.5} fill={failed(b) ? "var(--color-red)" : "var(--color-blue)"} />
+                )}
+                {c && (
+                  <rect x={`${center + bar * 0.1}%`} y={y(c.latency_ms)} width={`${bar}%`}
+                    height={y(0) - y(c.latency_ms)} rx={1.5} fill={failed(c) ? "var(--color-red)" : "var(--color-teal)"} />
+                )}
+                {c && failed(c) && (
+                  <text x={`${center + bar * 0.6}%`} y={y(c.latency_ms) - 5} textAnchor="middle" fontWeight={700} fill="var(--color-red)">
+                    ×
+                  </text>
+                )}
+                <text x={`${center}%`} y={H - pad.b + 16} textAnchor="middle" fill="var(--color-muted)"
+                  className={(i + 1) % labels === 0 ? undefined : "hidden sm:block"}>
+                  {i + 1}
+                </text>
+              </g>
+            );
+          })}
+          <text x="0" y={H - 2} fill="var(--color-muted)">test case →</text>
+        </svg>
+      </div>
+      <figcaption className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-[13px] text-muted">
         <span className="flex items-center gap-1.5">
           <span className="inline-block h-2.5 w-2.5 rounded-sm bg-blue" /> baseline latency
         </span>
         <span className="flex items-center gap-1.5">
-          <span className="inline-block h-2.5 w-2.5 rounded-sm bg-amber" /> candidate latency
+          <span className="inline-block h-2.5 w-2.5 rounded-sm bg-teal" /> candidate latency
         </span>
         <span className="flex items-center gap-1.5">
           <span className="inline-block h-2.5 w-2.5 rounded-sm bg-red" /> failed call (× = candidate rejected or errored)
         </span>
       </figcaption>
-      <details className="mt-3 text-xs">
-        <summary className="cursor-pointer text-muted hover:text-ink">Show every call</summary>
-        <div className="scrollbar-thin mt-2 max-h-72 overflow-auto">
-          <table className="w-full font-mono">
-            <thead className="text-left text-muted">
+      <details className="mt-4 border-t border-line pt-4 text-sm">
+        <summary className="w-fit font-semibold text-blue hover:underline">Show every call</summary>
+        <div className="scrollbar-thin mt-3 max-h-80 overflow-auto" tabIndex={0} role="region" aria-label="Call details">
+          <table aria-label="Recorded calls" className="w-full font-mono text-xs leading-loose whitespace-nowrap">
+            <thead className="sticky top-0 bg-surface-2 text-left text-muted">
               <tr>
                 <th className="py-1 pr-3">#</th>
                 <th className="pr-3">case</th>
@@ -108,7 +112,7 @@ export function TelemetryChart({ calls }: { calls: Call[] }) {
                 <th>error</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className="divide-y divide-line">
               {data.flatMap((p, i) =>
                 [p.baseline, p.candidate].filter(Boolean).map((c) => (
                   <tr key={`${p.caseId}-${c!.role}`} className={failed(c) ? "text-red" : ""}>

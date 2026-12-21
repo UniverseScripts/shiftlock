@@ -26,7 +26,7 @@ const recording = recordingJson as WatchReport;
 const INITIAL_FILES: DemoFile[] = demoRepo.files;
 const DAYS = 60;
 const CMD_BUTTON =
-  "rounded border border-line bg-surface-2 px-3 py-1.5 font-mono text-xs text-ink hover:border-green disabled:opacity-40";
+  "flex min-h-10 items-center gap-2 rounded-md border border-[#8291a4] bg-[#313943] px-3 text-left font-mono text-xs text-white hover:border-[#a6caff] hover:bg-[#414f60] focus-visible:-outline-offset-3 focus-visible:outline-white disabled:opacity-60 sm:max-xl:gap-1 sm:max-xl:px-2 sm:max-xl:text-[11px]";
 
 type Mode = "live" | "replay";
 type HealthState =
@@ -241,27 +241,29 @@ export function DemoApp() {
 
   const modeBadge =
     mode === "replay" ? (
-      <span className={`font-mono text-[11px] ${recording.placeholder ? "text-red" : "text-blue"}`}>
+      <span className={`font-mono text-[11px] ${recording.placeholder ? "text-[#ffabb2]" : "text-[#a6caff]"}`}>
         replay · recorded {when(recording.generated_at)}
         {recording.placeholder ? " · PLACEHOLDER" : ""}
       </span>
     ) : (
-      <span className="font-mono text-[11px] text-green">● live</span>
+      <span className="font-mono text-xs text-[#85e3b3]">● live</span>
     );
 
   return (
-    <div className="mx-auto max-w-7xl px-5 py-8">
-      <div className="mb-5 flex flex-wrap items-end gap-4">
+    <div className="concourse pt-4 pb-12 sm:pt-5">
+      <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Live demo</h1>
-          <p className="mt-1 text-sm text-muted">
-            An [ILLUSTRATIVE] support bot that hardcodes <span className="font-mono text-amber">gpt-4.1</span>. Edit the
-            code, then run the commands.
+          <h1 className="text-3xl font-bold tracking-[-0.04em] sm:text-4xl">Live demo</h1>
+          <p className="mt-1.5 text-[15px] leading-relaxed text-muted">
+            An <span className="text-ink">[ILLUSTRATIVE]</span> support bot that hardcodes{" "}
+            <span className="font-mono text-sm font-bold text-ink">gpt-4.1</span>. Edit the code, then run the commands.
           </p>
         </div>
-        <div className="ml-auto flex items-center gap-3">
-          <span className="text-xs text-muted">{healthText}</span>
-          <div role="radiogroup" aria-label="Mode" className="flex overflow-hidden rounded-md border border-line font-mono text-xs">
+        <div className="flex items-center justify-between gap-3 lg:gap-5">
+          <span role="status" className="max-w-sm text-xs leading-relaxed text-muted sm:text-[13px] lg:max-w-[17rem] lg:text-right">
+            {healthText}
+          </span>
+          <div role="radiogroup" aria-label="Mode" className="flex shrink-0 rounded-lg border border-line bg-white p-1 text-sm font-semibold">
             {(["live", "replay"] as const).map((m) => (
               <button
                 key={m}
@@ -270,8 +272,8 @@ export function DemoApp() {
                 aria-checked={mode === m}
                 disabled={busy || (m === "live" && health.status !== "ok")}
                 onClick={() => setMode(m)}
-                className={`px-3 py-1.5 disabled:cursor-not-allowed disabled:opacity-40 ${
-                  mode === m ? (m === "live" ? "bg-green/20 text-green" : "bg-blue/20 text-blue") : "text-muted hover:text-ink"
+                className={`relative rounded-md px-4 py-2 capitalize focus-visible:z-10 disabled:opacity-60 ${
+                  mode === m ? "bg-ink text-white" : "text-muted hover:bg-bg hover:text-ink"
                 }`}
               >
                 {m}
@@ -281,28 +283,35 @@ export function DemoApp() {
         </div>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
+      <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_300px] lg:gap-6 xl:gap-10">
         <div className="min-w-0 space-y-4">
           {/* IDE */}
-          <div className="overflow-hidden rounded-lg border border-line bg-surface-2">
-            <div className="flex h-8 items-center gap-2 border-b border-line bg-surface px-3">
-              <span className="h-2.5 w-2.5 rounded-full bg-red/70" />
-              <span className="h-2.5 w-2.5 rounded-full bg-amber/70" />
-              <span className="h-2.5 w-2.5 rounded-full bg-green/70" />
-              <span className="ml-2 rounded-t border-x border-t border-line bg-surface-2 px-3 py-1 font-mono text-xs">{active}</span>
+          <div className="overflow-hidden rounded-xl border border-line bg-surface shadow-sm">
+            <div className="flex min-h-11 items-center justify-between gap-2 border-b border-line bg-surface-2 pr-3">
+              <span className="-mb-px flex min-w-0 items-center gap-2 self-stretch border-t-[3px] border-r border-t-blue border-r-line bg-white px-4 font-mono text-xs font-bold">
+                <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor"
+                  strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="shrink-0 text-blue">
+                  <path d="m5.5 5-4 5 4 5M14.5 5l4 5-4 5M12 2 8 18" />
+                </svg>
+                <span className="truncate">{active}</span>
+              </span>
               <button
                 type="button"
-                className="ml-auto font-mono text-[11px] text-muted hover:text-ink"
+                className="flex min-h-9 shrink-0 items-center gap-1.5 px-1 text-xs font-semibold text-muted hover:text-blue focus-visible:-outline-offset-2"
                 onClick={() => {
                   setFiles(INITIAL_FILES);
                   setHits([]);
                 }}
               >
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+                  strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M2 6a6 6 0 1 1 0 4m0-8v4h4" />
+                </svg>
                 reset files
               </button>
             </div>
-            <div className="grid h-[340px] grid-cols-[170px_minmax(0,1fr)]">
-              <div className="border-r border-line bg-surface">
+            <div className="grid grid-rows-[auto_10.25rem] sm:h-[clamp(13.75rem,25vh,20rem)] sm:grid-cols-[178px_minmax(0,1fr)] sm:grid-rows-1">
+              <div className="min-h-0 border-b border-line bg-surface-2 sm:border-r sm:border-b-0">
                 <FileTree files={files} active={active} onSelect={setActive} hitCounts={hitCounts} root={demoRepo.root} />
               </div>
               {activeFile && (
@@ -319,58 +328,59 @@ export function DemoApp() {
 
           {/* Terminal */}
           <TerminalFrame title="zsh — demo-repo" right={modeBadge}>
-            <div ref={termRef} className="scrollbar-thin h-[300px] overflow-auto p-4" aria-live="polite">
+            <div ref={termRef} role="log" aria-label="Terminal output" tabIndex={0}
+              className="scrollbar-thin min-h-16 max-h-72 overflow-auto px-4 py-3 leading-5 focus-visible:-outline-offset-4 focus-visible:outline-white sm:h-[clamp(7rem,50vh-15rem,14rem)]" aria-live="polite">
               <TerminalLines lines={lines} />
-              {!busy && <span className="caret text-green">▍</span>}
+              <span aria-hidden="true" className={`caret text-[#85e3b3] ${busy ? "invisible" : ""}`}>▍</span>
             </div>
-            <div className="flex flex-wrap gap-2 border-t border-line bg-surface p-2">
+            <div className="grid gap-2 border-t border-white/15 bg-[#23282f] p-3 sm:flex sm:flex-wrap sm:max-xl:gap-1.5 sm:max-xl:p-2">
               <button type="button" disabled={busy} onClick={() => void exec(scan)} className={CMD_BUTTON}>
-                ❯ shiftlock scan .
+                <span className="text-[#85e3b3]" aria-hidden="true">❯</span> shiftlock scan .
               </button>
               <button type="button" disabled={busy} onClick={() => void exec(watch)} className={CMD_BUTTON}>
-                ❯ shiftlock watch --days {DAYS}
+                <span className="text-[#85e3b3]" aria-hidden="true">❯</span> shiftlock watch --days {DAYS}
               </button>
               <button type="button" disabled={busy} onClick={() => void exec(runCheck)} className={CMD_BUTTON}>
-                ❯ shiftlock watch --run
+                <span className="text-[#85e3b3]" aria-hidden="true">❯</span> shiftlock watch --run
               </button>
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => setLines([])}
-                className="ml-auto rounded px-3 py-1.5 font-mono text-xs text-muted hover:text-ink disabled:opacity-40"
+                className="ml-auto min-h-8 rounded-md px-3 text-xs text-[#c1cfde] hover:bg-white/10 hover:text-white disabled:opacity-60 sm:max-xl:px-1"
               >
                 clear
               </button>
             </div>
           </TerminalFrame>
           {mode === "live" && (
-            <p className="text-xs text-muted">
-              Live mode: scan and watch run shiftlock on the code in the editor. The run makes real API calls on a fixed
+            <p className="text-[13px] leading-relaxed text-muted">
+              <strong className="text-ink">Live mode:</strong> scan and watch run shiftlock on the code in the editor. The run makes real API calls on a fixed
               pair (gpt-4.1 → gpt-6-luna) and a fixed test suite, with a cost cap and a short cache.
             </p>
           )}
         </div>
 
         {/* Device */}
-        <div>
+        <aside aria-label="Dot notification concept">
           <Phone time="09:00">
             <div className="px-1 pt-6 text-center">
-              <p className="text-5xl font-light tabular-nums text-ink">09:00</p>
-              <p className="mt-1 text-xs text-ink/60">Monday</p>
+              <p className="text-[54px] leading-none font-medium tracking-tight tabular-nums text-ink">09:00</p>
+              <p className="mt-2 text-sm font-medium text-ink">Monday</p>
             </div>
             <div className="mt-8">
               {run ? (
                 <DotMessage run={run} alert={runAlert} />
               ) : (
-                <p className="mx-6 rounded-2xl border border-white/10 bg-white/5 p-3 text-center text-[12px] text-ink/60">
+                <p className="mx-4 rounded-2xl border border-white bg-white/80 px-4 py-5 text-center text-[13px] leading-relaxed text-ink shadow-sm">
                   Dot checks demo-repo every morning. No new messages.
                 </p>
               )}
             </div>
-            {runSource && <p className="absolute inset-x-0 bottom-6 text-center font-mono text-[10px] text-ink/50">{runSource}</p>}
+            {runSource && <p className="absolute inset-x-0 bottom-6 mx-auto max-w-[21ch] text-center font-mono text-[11px] font-bold text-ink">{runSource}</p>}
           </Phone>
-          <ConceptLabel />
-        </div>
+          <ConceptLabel hasRun={!!run} placeholder={recording.placeholder && runSource.startsWith("replay")} />
+        </aside>
       </div>
     </div>
   );

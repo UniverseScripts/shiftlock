@@ -7,3 +7,11 @@ recordings/
 .venv/
 .github/
 planning/
+.env
+.env.*
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+__pycache__/
+ASTRA-PROMPT.md
+HACKATHON.md

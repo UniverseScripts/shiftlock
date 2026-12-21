@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-/** Plain editable code view: line-number gutter plus amber rows for lines that scan flagged. */
+/** Editable code with a line-number gutter and highlighted scan matches. */
 export function Editor({
   value,
   onChange,
@@ -17,11 +17,11 @@ export function Editor({
   const [scroll, setScroll] = useState(0);
   const lines = value.split("\n");
   return (
-    <div className="relative flex h-full min-h-0 font-mono text-[12.5px]">
-      <div className="w-11 shrink-0 select-none overflow-hidden border-r border-line bg-surface text-right text-muted">
+    <div className="relative flex h-full min-h-0 min-w-0 font-mono text-xs sm:text-[13px]">
+      <div aria-hidden="true" className="w-9 shrink-0 overflow-hidden border-r border-line bg-[#fafbfd] text-right text-muted select-none sm:w-11">
         <div className="py-3 pr-2" style={{ transform: `translateY(${-scroll}px)` }}>
           {lines.map((_, i) => (
-            <div key={i} className={`h-5 leading-5 ${highlight.has(i + 1) ? "font-semibold text-amber" : ""}`}>
+            <div key={i} className={`h-5 leading-5 ${highlight.has(i + 1) ? "font-bold text-blue" : ""}`}>
               {i + 1}
             </div>
           ))}
@@ -31,7 +31,7 @@ export function Editor({
         <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0" style={{ transform: `translateY(${-scroll}px)` }}>
           <div className="py-3">
             {lines.map((_, i) => (
-              <div key={i} className={`h-5 ${highlight.has(i + 1) ? "border-l-2 border-amber bg-amber/15" : ""}`} />
+              <div key={i} className={`h-5 ${highlight.has(i + 1) ? "border-l-[3px] border-blue bg-[#e2edff]" : ""}`} />
             ))}
           </div>
         </div>
@@ -42,7 +42,7 @@ export function Editor({
           onScroll={(e) => setScroll(e.currentTarget.scrollTop)}
           spellCheck={false}
           wrap="off"
-          className="scrollbar-thin absolute inset-0 h-full w-full resize-none bg-transparent px-3 py-3 leading-5 text-ink caret-amber outline-none"
+          className="scrollbar-thin absolute inset-0 h-full w-full resize-none bg-transparent px-3 py-3 leading-5 text-ink caret-blue focus-visible:-outline-offset-2"
         />
       </div>
     </div>

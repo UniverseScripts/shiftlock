@@ -1,39 +1,41 @@
 import type { Metadata } from "next";
+import { B612_Mono, Public_Sans } from "next/font/google";
 import Link from "next/link";
+import { Arrow, formatDate } from "@/components/Signage";
+import { BOARD_AS_OF } from "@/data/board";
 import "./globals.css";
 
+const sans = Public_Sans({ subsets: ["latin"], variable: "--public-sans" });
+const mono = B612_Mono({ subsets: ["latin"], weight: ["400", "700"], variable: "--b612-mono" });
+
 export const metadata: Metadata = {
-  title: "shiftlock · check the replacement model before the old one shuts down",
-  description:
-    "shiftlock finds the model IDs in your code, flags the ones being retired, and replays your own requests on the replacement to give a go / no-go verdict.",
+    title: "shiftlock · check the replacement model before the old one shuts down",
+    description:
+        "shiftlock finds the model IDs in your code, flags the ones being retired, and replays your own requests on the replacement to give a go / no-go verdict.",
+    icons: { icon: "/shiftlock.svg" },
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return (
-    <html lang="en">
-      <body className="min-h-screen bg-bg text-ink">
-        <header className="sticky top-0 z-40 border-b border-line bg-bg/85 backdrop-blur">
-          <nav className="mx-auto flex h-12 max-w-6xl items-center gap-6 px-5 text-sm">
-            <Link href="/" className="font-mono font-semibold tracking-tight">
-              <span className="text-amber">$</span> shiftlock
-            </Link>
-            <Link href="/story" className="text-muted hover:text-ink">
-              Story
-            </Link>
-            <Link href="/demo" className="text-muted hover:text-ink">
-              Live demo
-            </Link>
-            <span className="ml-auto hidden font-mono text-xs text-muted sm:inline">Codex hackathon · 2026-12-21</span>
-          </nav>
-        </header>
-        {children}
-        <footer className="border-t border-line py-8 text-center text-xs text-muted">
-          shiftlock is an open-source CLI ·{" "}
-          <a className="underline hover:text-ink" href="https://github.com/UniverseScripts/shiftlock">
-            github.com/UniverseScripts/shiftlock
-          </a>
-        </footer>
-      </body>
-    </html>
-  );
+    return (
+        <html lang="en" className={`${sans.variable} ${mono.variable}`}>
+            <body className="flex min-h-screen flex-col">
+                <a href="#main" className="skip-link">Skip to content</a>
+                {children}
+                <footer className="mt-auto border-t border-line">
+                    <div className="concourse flex flex-wrap items-center justify-between gap-4 py-7 text-sm text-muted">
+                        <div className="space-y-1.5">
+                            <p className="font-medium text-ink">
+                                Open-source CLI · built at the Codex hackathon,{" "}
+                                <time className="whitespace-nowrap" dateTime={BOARD_AS_OF}>{formatDate(BOARD_AS_OF)}</time>
+                            </p>
+                            <p>The Dot (ChatGPT assistant) is a concept, not a live integration.</p>
+                        </div>
+                        <Link className="sign-link" href="/story#sources">
+                            Sources <Arrow />
+                        </Link>
+                    </div>
+                </footer>
+            </body>
+        </html>
+    );
 }

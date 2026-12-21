@@ -1,0 +1,313 @@
+.board {
+    container: board / inline-size;
+    position: relative;
+    margin-top: clamp(1rem, 2vw, 2rem);
+    border-radius: 1rem;
+    border: 1px solid #111317;
+    padding: clamp(1.25rem, 2.3vw, 2rem);
+    background: linear-gradient(#24282e, var(--color-board) 42%, #191c20);
+    color: var(--color-flap);
+    box-shadow:
+        inset 0 2px 0 #ffffff1c, inset 0 -3px 0 #111317,
+        0 2px 3px #09152830, 0 12px 24px -12px #09152859;
+}
+
+.head {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin-bottom: clamp(1rem, 2cqi, 1.5rem);
+}
+
+.head svg {
+    width: clamp(1.8rem, 3.1cqi, 2.35rem);
+    color: var(--color-departure);
+}
+
+.head p {
+    font-weight: 650;
+    font-size: clamp(1.35rem, 2.4cqi, 1.85rem);
+    letter-spacing: -0.035em;
+    line-height: 1.2;
+}
+
+.vent {
+    margin-left: auto;
+    height: 1.15rem;
+    width: 4.1rem;
+    background: repeating-linear-gradient(90deg, #0e1115 0 3px, #ffffff20 3px 4px, transparent 4px 7px);
+    border-radius: 2px;
+}
+
+.board table, .board thead, .board tbody {
+    display: block;
+    width: 100%;
+}
+
+.board tr {
+    --height: clamp(2rem, 3.45cqi, 2.65rem);
+    display: grid;
+    align-items: center;
+    grid-template-columns: 15fr 9fr 11fr 3fr 15fr 10fr 2rem;
+    grid-template-areas: "model operator date days destination status source";
+    column-gap: 1.55cqi;
+    text-align: left;
+}
+
+.board thead th {
+    font-size: clamp(0.66rem, 1.03cqi, 0.8rem);
+    font-weight: 650;
+    color: #c2c8ce;
+    text-transform: uppercase;
+    letter-spacing: 0.135em;
+    padding: 0 0 0.55rem 0.1rem;
+}
+
+.board tbody {
+    display: grid;
+    gap: clamp(0.45rem, 0.85cqi, 0.65rem);
+    font: 700 clamp(0.9rem, 1.68cqi, 1.25rem) / 1 var(--b612-mono), monospace;
+}
+
+.board :is(th, td) {
+    text-align: left;
+    min-width: 0;
+}
+
+.model { grid-area: model; --start: 0; }
+.operator { grid-area: operator; --start: 15; }
+.date { grid-area: date; --start: 24; }
+.days { grid-area: days; --start: 35; }
+.destination { grid-area: destination; --start: 38; }
+.status { grid-area: status; --start: 53; }
+.source { grid-area: source; }
+
+.board tbody :is(.date, .days) {
+    color: var(--color-departure);
+}
+
+.strip {
+    display: flex;
+    gap: clamp(1px, 0.14cqi, 2px);
+    background: #101215;
+    border-radius: 3px;
+    box-shadow: 0 0 0 1px #101215, 0 2px 0 #ffffff0c;
+}
+
+.flap {
+    --delay: calc(16ms * (var(--start) + var(--i, 0)) + 65ms * var(--row));
+    display: grid;
+    place-items: center;
+    height: var(--height);
+    position: relative;
+    flex: 1 1 0;
+    min-width: 0;
+    border-radius: 2px;
+    background: linear-gradient(#40454c, #33373d 49.9%, #292d32 50%, #35393e);
+    text-shadow: 0 1px 0 #0008;
+    box-shadow: inset 0 1px 0 #ffffff18, inset 0 -1px 0 #ffffff0d;
+}
+
+/* The seam stays in place as the upper leaf drops through a half-turn. */
+.flap::after {
+    content: "";
+    position: absolute;
+    inset: calc(50% - 0.5px) 0 auto;
+    height: 1px;
+    background: #07090d59;
+    box-shadow: 0 1px 0 #ffffff09;
+}
+
+.status .flap {
+    box-shadow: 0 0 0 1px #101215, inset 0 1px 0 #ffffff1c, 0 2px 0 #ffffff0c;
+    color: #d4dae0;
+    font-size: clamp(0.72rem, 1.28cqi, 0.95rem);
+    letter-spacing: 0.04em;
+    border-radius: 3px;
+}
+
+.status [data-status="no-go"] {
+    background: linear-gradient(#ce3240 50%, #b12737 50%);
+    color: white;
+}
+
+.status [data-status="go"] {
+    background: linear-gradient(#167649 50%, #10623c 50%);
+    color: white;
+}
+
+.status [data-status="conditional"] {
+    color: var(--color-departure);
+}
+
+.status [data-status="inconclusive"] {
+    color: #b2d6ff;
+}
+
+.source a {
+    display: grid;
+    place-items: center;
+    height: var(--height);
+    color: #b9c1cb;
+    border-radius: 4px;
+}
+
+.source a:hover, .source a:focus-visible {
+    color: var(--color-departure);
+}
+
+.source a:focus-visible {
+    outline-color: currentColor;
+    box-shadow: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .flap {
+        animation: print 310ms var(--delay) backwards;
+    }
+
+    .flap::before {
+        content: "";
+        position: absolute;
+        inset: 0 0 50%;
+        border-radius: 2px;
+        transform-origin: center bottom;
+        background: linear-gradient(#43474d, #33373d);
+        opacity: 0;
+        animation: drop 310ms ease-in var(--delay) backwards;
+    }
+
+    @keyframes print {
+        0%, 35% { color: transparent; text-shadow: none; }
+    }
+
+    @keyframes drop {
+        0% { transform: perspective(90px) rotateX(0); opacity: 1; }
+        60% { transform: perspective(90px) rotateX(-95deg); opacity: 1; }
+        90% { transform: perspective(90px) rotateX(-180deg); opacity: 0.85; }
+        100% { transform: perspective(90px) rotateX(-174deg); opacity: 0; }
+    }
+}
+
+/* Small boards pair the two model IDs, then put the schedule below them. */
+@container board (max-width: 800px) {
+    .board tr {
+        --height: clamp(1.55rem, 6.3cqi, 2.3rem);
+        grid-template-columns: 23% 23% 8% 9.5% 1fr 1.6rem;
+        grid-template-areas:
+            "model model . destination destination destination"
+            "operator date date days status source";
+        column-gap: 0;
+        row-gap: 0.35rem;
+    }
+
+    .board thead tr {
+        grid-template-areas: "model model . destination destination destination";
+    }
+
+    .board thead :is(.operator, .date, .days, .status, .source) {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+    }
+
+    .board tbody {
+        gap: 0;
+        font-size: clamp(0.8rem, 3.8cqi, 1.2rem);
+    }
+
+    .board tbody tr {
+        position: relative;
+        padding-block: 0.6rem;
+        border-top: 1px solid #ffffff22;
+    }
+
+    .board tbody tr:last-child {
+        padding-bottom: 0;
+    }
+
+    .board tbody tr::after {
+        content: "";
+        position: absolute;
+        left: 50%;
+        top: calc(0.6rem + var(--height) / 2);
+        transform: translate(-50%, -50%);
+        width: min(4.75cqi, 1.6rem);
+        aspect-ratio: 1.4;
+        clip-path: polygon(0 42%, 76% 42%, 54% 11%, 62% 0, 100% 50%, 62% 100%, 54% 89%, 76% 58%, 0 58%);
+        background: var(--color-departure);
+    }
+
+    .board tbody :is(.operator, .date, .days, .status) {
+        font-size: clamp(0.72rem, 3.5cqi, 0.94rem);
+        font-weight: 400;
+    }
+
+    .board tbody :is(.operator, .date, .days) .strip {
+        gap: 0;
+        background: none;
+        box-shadow: none;
+    }
+
+    .board tbody :is(.operator, .date, .days) .flap {
+        display: inline;
+        height: auto;
+        flex: none;
+        white-space: pre;
+        box-shadow: none;
+        background: none;
+    }
+
+    .board tbody :is(.operator, .date, .days) .flap::before,
+    .board tbody :is(.operator, .date, .days) .flap::after {
+        /* Keep the leaf mounted so crossing this breakpoint cannot replay its animation. */
+        visibility: hidden;
+    }
+
+    .board .operator { --start: 0; }
+    .board .date { --start: 9; white-space: nowrap; }
+    .board .days { --start: 20; font-weight: 700; }
+    .board .destination { --start: 15; }
+    .board .status { --start: 25; padding-inline: 0.15rem; }
+
+    .board .status .flap {
+        font-size: inherit;
+        letter-spacing: 0;
+        height: clamp(1.35rem, 5cqi, 1.8rem);
+    }
+
+    .board .status [data-status="inconclusive"] { font-size: 0.9em; }
+    .board .source a { height: 1.6rem; }
+    .board .source svg { width: 1rem; }
+    .board .flap::after { background: #07090d3d; }
+}
+
+@media (min-width: 1024px) and (max-height: 830px) {
+    .board {
+        margin-top: 1.25rem;
+        padding-block: 1.4rem 1.6rem;
+    }
+
+    .head { margin-bottom: 1rem; }
+    .board tr { --height: clamp(2rem, 4.9vh, 2.375rem); }
+    .board tbody { gap: 0.48rem; }
+}
+
+@media (max-width: 640px) {
+    .board {
+        padding: 0.85rem 0.8rem 0.7rem;
+        border-radius: 0.75rem;
+    }
+
+    .head { margin-bottom: 0.7rem; }
+    .board thead th { padding-bottom: 0.35rem; }
+    .board tbody tr { padding-block: 0.4rem; row-gap: 0.2rem; }
+    .board tbody tr::after { top: calc(0.4rem + var(--height) / 2); }
+
+    .vent {
+        width: 2.5rem;
+        height: 0.9rem;
+    }
+}
