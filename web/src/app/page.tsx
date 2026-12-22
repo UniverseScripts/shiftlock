@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { DepartureBoard } from "@/components/DepartureBoard";
+import { IntroCurtain } from "@/components/IntroCurtain";
 import { Arrow, formatDate, SiteHeader } from "@/components/Signage";
 import { SHUTDOWN } from "@/data/facts";
 import recording from "@/data/recording.json";
@@ -37,6 +38,7 @@ function RouteLink({ route, title, children }: { route: "story" | "demo"; title:
 export default function Home() {
     return (
         <>
+            <IntroCurtain />
             <SiteHeader current="home" />
             <main id="main" className="concourse">
                 <DepartureBoard />

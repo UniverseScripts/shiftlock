@@ -25,7 +25,7 @@ export function SiteHeader({ current }: { current: "home" | "story" | "demo" }) 
         <header className="site-header">
             <nav aria-label="Main" className="concourse flex items-center justify-between gap-3">
                 <Link href="/" className="wordmark" aria-current={current === "home" ? "page" : undefined}>
-                    <Image src="/shiftlock.svg" alt="" width={28} height={32} unoptimized />
+                    <Image src="/shiftlock.svg" alt="" width={28} height={32} unoptimized data-brand-mark="" />
                     shiftlock
                 </Link>
                 {current === "home" ? (

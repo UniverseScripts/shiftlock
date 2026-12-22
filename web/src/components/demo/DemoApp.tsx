@@ -68,6 +68,11 @@ export function DemoApp() {
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [run, setRun] = useState<RunSummary | null>(null);
   const [runSource, setRunSource] = useState<string>("");
+  const [runSeq, setRunSeq] = useState(0);
+  const resetPhone = useCallback(() => {
+    setRun(null);
+    setRunSource("");
+  }, []);
   const alive = useRef(true);
   const termRef = useRef<HTMLDivElement>(null);
 
@@ -154,6 +159,7 @@ export function DemoApp() {
   };
 
   const runCheck = async () => {
+    resetPhone();
     await typeCommand("shiftlock watch . --run");
     if (mode === "replay") {
       const recorded = recording.runs[0];
@@ -162,6 +168,7 @@ export function DemoApp() {
       setAlerts(recording.alerts);
       await print(runLines(recorded), 60);
       setRun(recorded);
+      setRunSeq((n) => n + 1);
       setRunSource(`replay · recorded ${when(recorded.created_at)}`);
       return;
     }
@@ -208,6 +215,7 @@ export function DemoApp() {
     ]);
     await print(runLines(data.run), 60);
     setRun(data.run);
+    setRunSeq((n) => n + 1);
     setRunSource(data.cached ? `live · cached ${data.cached_at ? when(data.cached_at) : ""}` : `live · ${when(data.run.created_at)}`);
   };
 
@@ -271,7 +279,10 @@ export function DemoApp() {
                 role="radio"
                 aria-checked={mode === m}
                 disabled={busy || (m === "live" && health.status !== "ok")}
-                onClick={() => setMode(m)}
+                onClick={() => {
+                  if (m !== mode) resetPhone();
+                  setMode(m);
+                }}
                 className={`relative rounded-md px-4 py-2 capitalize focus-visible:z-10 disabled:opacity-60 ${
                   mode === m ? "bg-ink text-white" : "text-muted hover:bg-bg hover:text-ink"
                 }`}
@@ -301,6 +312,8 @@ export function DemoApp() {
                 onClick={() => {
                   setFiles(INITIAL_FILES);
                   setHits([]);
+                  setAlerts([]);
+                  resetPhone();
                 }}
               >
                 <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
@@ -346,7 +359,11 @@ export function DemoApp() {
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => setLines([])}
+                onClick={() => {
+                  setLines([]);
+                  setAlerts([]);
+                  resetPhone();
+                }}
                 className="ml-auto min-h-8 rounded-md px-3 text-xs text-[#c1cfde] hover:bg-white/10 hover:text-white disabled:opacity-60 sm:max-xl:px-1"
               >
                 clear
@@ -370,7 +387,9 @@ export function DemoApp() {
             </div>
             <div className="mt-8">
               {run ? (
-                <DotMessage run={run} alert={runAlert} />
+                <div key={runSeq} className="notif-in">
+                  <DotMessage run={run} alert={runAlert} />
+                </div>
               ) : (
                 <p className="mx-4 rounded-2xl border border-white bg-white/80 px-4 py-5 text-center text-[13px] leading-relaxed text-ink shadow-sm">
                   Dot checks demo-repo every morning. No new messages.
