@@ -107,7 +107,7 @@ def _role_stats(model: str, results: list[CaseResult]) -> dict[str, Any]:
 
 
 def summarize(run: CheckRun) -> dict[str, Any]:
-    """The `RunSummary` JSON from HACKATHON.md: verdict plus per-call run data (telemetry)."""
+    """The `RunSummary` JSON (types in web/src/lib/contract.ts): verdict plus per-call run data (telemetry)."""
     by_role = {
         role.value: _role_stats(target.model, [result for result in run.results if result.role is role])
         for role, target in ((Role.BASELINE, run.config.baseline), (Role.CANDIDATE, run.config.candidate))

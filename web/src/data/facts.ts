@@ -1,5 +1,5 @@
-// Sourced numbers for /story. Copied from planning/research-2026-12/05-handoff-market-research.md
-// (ids N1–N16; N9 / OpenRouter is deliberately not used). Do not add numbers without a source.
+// Sourced numbers for /story (ids N1–N17; N9 is deliberately not used).
+// Do not add numbers without a source.
 
 export type FactLabel = "verified" | "verified + EST." | "reproduced" | "media" | "EST.";
 

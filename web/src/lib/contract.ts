@@ -1,4 +1,4 @@
-// Types for the JSON contract in ../../HACKATHON.md (CLI `watch --json` and the /api/py/* endpoints).
+// Types for the JSON contract between the CLI and the web app (CLI `watch --json` and the /api/py/* endpoints).
 
 export type Provider = "openai" | "anthropic" | "google" | "unknown";
 export type Role = "baseline" | "candidate";

@@ -1,5 +1,5 @@
-// Phone frame for the simulated device. Idea adapted from the owner's Alodi project
-// (pre-existing asset: alodi/web/src/components/demo/phone.tsx), rebuilt for this palette.
+// Phone frame for the simulated device. Idea adapted from an earlier project by the same owner
+// (pre-existing asset), rebuilt for this palette.
 export function Phone({ time = "09:00", children }: { time?: string; children: React.ReactNode }) {
     return (
         <div className="relative mx-auto w-[292px] max-w-full rounded-[44px] border-[3px] border-[#445064] bg-[#111820] p-1.5 shadow-[0_20px_40px_-21px_#13233f73]">

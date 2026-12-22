@@ -1,6 +1,6 @@
 # shiftlock hackathon web app
 
-Next.js app for the Codex hackathon (2026-12-21). It follows the contract in `../HACKATHON.md`.
+Next.js app for the Codex hackathon (2026-12-21). The JSON contract is in `src/lib/contract.ts`.
 
 | Page | What it shows |
 |---|---|
@@ -35,7 +35,7 @@ Other scripts:
 | File | What it is | How to update it |
 |---|---|---|
 | `src/data/recording.json` | The recorded run. | Replace it with real output from `shiftlock watch demo-repo --run --model gpt-4.1 --suite examples/support-bot.jsonl --json`. While it holds `"placeholder": true`, both pages show a red **PLACEHOLDER DATA** banner. |
-| `src/data/facts.ts` | Market and deprecation numbers N1–N16 from `planning/research-2026-12/05-handoff-market-research.md`. N9 (OpenRouter) is left out on purpose. | Each number carries its source and check date. Add no number without a source. |
+| `src/data/facts.ts` | Market and deprecation numbers, each with its source. | Each number carries its source and check date. Add no number without a source. |
 | `src/data/visuals.ts` | Image slots for the externally made visuals in `public/visuals/`. | Set `available: true` once the file is in place. Until then, a labelled empty box shows. |
 
 ## Honesty rules
@@ -47,7 +47,7 @@ Other scripts:
 
 ## Pre-existing assets
 
-- The phone frame idea comes from the owner's earlier project, Alodi (`alodi/web/src/components/demo/phone.tsx`).
+- The phone frame idea comes from an earlier project by the same owner.
   It was rebuilt here for this palette.
 - The shiftlock CLI engine (import, replay, checks, verdict, report) predates the hackathon. The new parts are
   `scan`, `watch` and this web app.

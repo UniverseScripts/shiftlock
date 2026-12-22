@@ -103,7 +103,7 @@ def watch_report(
     days: int,
     runs: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    """The `WatchReport` JSON from HACKATHON.md."""
+    """The `WatchReport` JSON (types in web/src/lib/contract.ts)."""
     from datetime import UTC, datetime
 
     from shiftlock import __version__

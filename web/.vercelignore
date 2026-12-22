@@ -1,6 +1,5 @@
 out/
 .env
 .env.*
-REDESIGN.md
 node_modules/
 .next/
