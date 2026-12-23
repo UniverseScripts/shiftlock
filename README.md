@@ -51,10 +51,30 @@ Anthropic runs use the same file: shiftlock translates messages, tools, JSON sch
 | `same_tools_as_baseline` | The request offered tools, with no expected call | Advisory |
 | `contains`, `not_contains`, `regex`, `max_latency_ms`, `max_cost_usd` | You add them in `shiftlock.yaml` | Advisory unless `blocking: true` |
 
+## Retest with a fix
+
+If the new model rejects your requests, name the change you plan to make in `shiftlock.yaml`:
+
+```yaml
+fix:
+  set: {reasoning_effort: none}
+  remove: [stop]
+```
+
+The next `shiftlock run` gives two verdicts: one for your requests as you send them now, and one with
+the change. shiftlock doesn't edit your code.
+- Only the new model gets the change, in an extra round of calls. The old model's answers are reused.
+- The exit code follows the first verdict, so CI doesn't pass on a change you haven't made yet.
+- A fix can change request settings, but not the model, messages, tools, tool choice or response
+  format.
+- Removing `max_tokens` sends the same number as `max_completion_tokens`, because shiftlock always
+  sends a limit.
+- For a few rejections we have reproduced, `run` suggests the change the provider documents.
+
 ## Verdict rules (v1, strict)
 
 1. **no-go:** any blocking check that passed on the baseline fails on the candidate. One case is
-   enough.
+   enough, and so is one failed try when `samples_per_case` is above 1 (new configs use 3).
 2. **inconclusive:**
    - fewer than `min_cases` usable cases (default 20);
    - or more than `max_error_rate` of calls failed (default 10%).
@@ -76,7 +96,8 @@ Exit codes:
 
 Customers bring their own keys, so every run spends credit on your provider account.
 - `shiftlock estimate` gives a worst-case figure without calling any API.
-- `max_cost_usd` stops the run before a call could exceed the cap.
+- `max_cost_usd` stops the run before a call could exceed the cap. A failed call counts at its
+  worst-case cost, to stay on the safe side.
 - Prices come from `src/shiftlock/data/prices.yaml`, which is hand-maintained. Each entry needs
   a source URL and the date it was checked.
 - If a model isn't listed, cost shows as "unknown" rather than being guessed. Add prices under

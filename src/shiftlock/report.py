@@ -9,9 +9,15 @@ from jinja2 import Environment, PackageLoader, select_autoescape
 from shiftlock import __version__
 from shiftlock.config import Config
 from shiftlock.domain import CaseResult, CheckResult, Role, Verdict
+from shiftlock.fix import describe
 from shiftlock.security import WORKSPACE, write_private_file
 
 RUNS = WORKSPACE / "runs"
+TITLE_AS_SENT = "As you send it now"
+
+
+def title_with_fix(summary: str) -> str:
+    return f"With your fix ({summary})"
 
 
 def new_run_id() -> str:
@@ -25,6 +31,8 @@ def write_run(
     check_results: list[CheckResult],
     verdict: Verdict,
     cost_cap_reached: bool,
+    checks_with_fix: list[CheckResult] | None = None,
+    verdict_with_fix: Verdict | None = None,
 ) -> Path:
     directory = RUNS / run_id
     decision = {
@@ -37,21 +45,65 @@ def write_run(
         "cost_cap_reached": cost_cap_reached,
         "verdict": verdict.model_dump(mode="json"),
     }
+    sections = [
+        {
+            "title": "",
+            "verdict": verdict,
+            "failures": candidate_failures(results, check_results, verdict, Role.CANDIDATE),
+        }
+    ]
+    if config.fix and verdict_with_fix and checks_with_fix is not None:
+        decision["fix"] = config.fix.model_dump()
+        summary = decision["fix_summary"] = describe(config.fix)
+        decision["verdict_with_fix"] = verdict_with_fix.model_dump(mode="json")
+        fixed_checks = [check for check in checks_with_fix if check.role is Role.CANDIDATE_WITH_FIX]
+        check_results = check_results + fixed_checks
+        sections[0]["title"] = TITLE_AS_SENT
+        sections.append(
+            {
+                "title": title_with_fix(summary),
+                "verdict": verdict_with_fix,
+                "failures": candidate_failures(results, fixed_checks, verdict_with_fix, Role.CANDIDATE_WITH_FIX),
+            }
+        )
     write_private_file(directory / "raw.jsonl", "".join(result.model_dump_json() + "\n" for result in results))
     write_private_file(directory / "scores.jsonl", "".join(check.model_dump_json() + "\n" for check in check_results))
     write_private_file(directory / "decision.json", json.dumps(decision, indent=2) + "\n")
-    write_private_file(directory / "report.html", render_html(decision, results, check_results, verdict))
+    write_private_file(directory / "report.html", render_html(decision, sections))
     return directory
 
 
-def render_html(
-    decision: dict[str, Any], results: list[CaseResult], check_results: list[CheckResult], verdict: Verdict
-) -> str:
+def render_html(decision: dict[str, Any], sections: list[dict[str, Any]]) -> str:
     environment = Environment(
         loader=PackageLoader("shiftlock", "templates"), autoescape=select_autoescape(default=True)
     )
+    return environment.get_template("report.html.j2").render(decision=decision, sections=sections)
+
+
+def candidate_failures(
+    results: list[CaseResult], check_results: list[CheckResult], verdict: Verdict, role: Role
+) -> list[dict[str, Any]]:
     outputs = {(result.case_id, result.sample, result.role): result.completion for result in results}
-    failures = [
+    rejections = {
+        result.case_id: result
+        for result in reversed(results)
+        if result.role is role
+        and result.completion.error
+        and f"{result.case_id}: request_rejected" in verdict.regressions
+    }
+    rejected = [
+        {
+            "case_id": case_id,
+            "sample": result.sample,
+            "check": "request_rejected",
+            "blocking": True,
+            "detail": result.completion.error,
+            "baseline": outputs.get((case_id, result.sample, Role.BASELINE)),
+            "candidate": result.completion,
+        }
+        for case_id, result in sorted(rejections.items())
+    ]
+    return rejected + [
         {
             "case_id": check.case_id,
             "sample": check.sample,
@@ -59,12 +111,11 @@ def render_html(
             "blocking": check.blocking,
             "detail": check.detail,
             "baseline": outputs.get((check.case_id, check.sample, Role.BASELINE)),
-            "candidate": outputs.get((check.case_id, check.sample, Role.CANDIDATE)),
+            "candidate": outputs.get((check.case_id, check.sample, check.role)),
         }
         for check in check_results
-        if check.role is Role.CANDIDATE and not check.passed
+        if check.role is role and not check.passed
     ]
-    return environment.get_template("report.html.j2").render(decision=decision, verdict=verdict, failures=failures)
 
 
 def load_decision(run_id: str | None) -> tuple[str, dict[str, Any]]:

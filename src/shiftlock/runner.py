@@ -7,6 +7,7 @@ from shiftlock.config import Config
 from shiftlock.domain import CaseResult, Completion, Outcome, Role, TestCase
 from shiftlock.errors import ProviderError
 from shiftlock.estimate import worst_case_cost
+from shiftlock.fix import apply_fix
 from shiftlock.pricing import PriceTable, cost_usd, price_key
 from shiftlock.providers.base import Provider
 
@@ -83,9 +84,12 @@ async def run_suite(
     try:
         async with asyncio.TaskGroup() as group:
             for case in cases:
+                requests = {Role.BASELINE: case, Role.CANDIDATE: case}
+                if config.fix:
+                    requests[Role.CANDIDATE_WITH_FIX] = apply_fix(case, config.fix)
                 for sample in range(config.samples_per_case):
-                    for role in Role:
-                        group.create_task(run_one(case, sample, role))
+                    for role, request in requests.items():
+                        group.create_task(run_one(request, sample, role))
     except ExceptionGroup as group_error:
         raise group_error.exceptions[0] from None
 

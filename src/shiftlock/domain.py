@@ -9,6 +9,7 @@ RULE_VERSION = "v1"
 class Role(StrEnum):
     BASELINE = "baseline"
     CANDIDATE = "candidate"
+    CANDIDATE_WITH_FIX = "candidate_with_fix"
 
 
 class Outcome(StrEnum):

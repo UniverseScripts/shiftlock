@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 
 from shiftlock.config import Config
 from shiftlock.domain import TestCase
+from shiftlock.fix import apply_fix
 from shiftlock.pricing import PriceTable, cost_usd, price_key
 
 CHARACTERS_PER_TOKEN = 4
@@ -30,10 +31,14 @@ def worst_case_cost(case: TestCase, provider: str, model: str, config: Config, p
 def estimate_run(cases: list[TestCase], config: Config, prices: PriceTable) -> Estimate:
     """Rough upper bound: input tokens from text length, output tokens at the max_tokens limit."""
     estimate = Estimate()
-    for target in (config.baseline, config.candidate):
-        if price_key(target.provider, target.model) not in prices:
-            estimate.unpriced_models.append(price_key(target.provider, target.model))
-        for case in cases:
+    rounds = [(config.baseline, cases), (config.candidate, cases)]
+    if config.fix:
+        rounds.append((config.candidate, [apply_fix(case, config.fix) for case in cases]))
+    for target, requests in rounds:
+        key = price_key(target.provider, target.model)
+        if key not in prices and key not in estimate.unpriced_models:
+            estimate.unpriced_models.append(key)
+        for case in requests:
             estimate.calls += config.samples_per_case
             estimate.input_tokens += estimate_input_tokens(case) * config.samples_per_case
             estimate.max_output_tokens += (case.max_tokens or config.max_tokens) * config.samples_per_case

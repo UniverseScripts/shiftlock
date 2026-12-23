@@ -9,6 +9,7 @@ from shiftlock.config import Thresholds
 from shiftlock.domain import CaseResult, CheckResult, Decision, Outcome, Role, TestCase, Verdict
 
 REJECTED_REQUEST_CODES = {400, 422}
+MAX_NAMED_FAILURES = 3
 Measure = Callable[[list[CaseResult]], float | None]
 
 
@@ -39,12 +40,17 @@ def decide(
     rejected = rejected_by_candidate(results_by_case)
     regressions = sorted(f"{case_id}: request_rejected" for case_id in rejected)
     advisory_regressions: list[str] = []
+    failed_checks: list[str] = []
     for case_id, check_name, role in sorted(outcomes):
         if role is not Role.CANDIDATE:
             continue
         baseline_passed = all(outcomes.get((case_id, check_name, Role.BASELINE), [True]))
         if baseline_passed and not all(outcomes[(case_id, check_name, role)]):
             (regressions if blocking[check_name] else advisory_regressions).append(f"{case_id}: {check_name}")
+            if blocking[check_name]:
+                tries = outcomes[(case_id, check_name, role)]
+                failed = f"failed {tries.count(False)} of {len(tries)} tries " if len(tries) > 1 else ""
+                failed_checks.append(f"{case_id} {failed}({check_name})")
 
     usable_results = [result for result in results if result.case_id in usable]
     error_rate = (
@@ -61,10 +67,15 @@ def decide(
             for result in results_by_case[case_id]
             if result.role is Role.CANDIDATE and result.completion.error
         )
-        reasons.append(f"candidate rejected {len(rejected)} request(s) the baseline accepted, e.g. {example}")
-    if len(regressions) > len(rejected):
         reasons.append(
-            f"{len(regressions) - len(rejected)} blocking check(s) passed on the baseline but failed on the candidate"
+            f"candidate rejected {len(rejected)} of {len(cases)} request(s) the baseline accepted, e.g. {example}"
+        )
+    if failed_checks:
+        named = ", ".join(failed_checks[:MAX_NAMED_FAILURES])
+        more = len(failed_checks) - MAX_NAMED_FAILURES
+        reasons.append(
+            f"{len(failed_checks)} blocking check(s) passed on the baseline but failed on the candidate: {named}"
+            + (f" and {more} more" if more > 0 else "")
         )
     if len(usable) < thresholds.min_cases:
         reasons.append(f"only {len(usable)} usable case(s); at least {thresholds.min_cases} are needed")
@@ -142,3 +153,13 @@ def relative_change(results: list[CaseResult], measure: Measure) -> float | None
 def pass_rate(check_results: list[CheckResult], usable: set[str], role: Role) -> float | None:
     relevant = [check.passed for check in check_results if check.role is role and check.case_id in usable]
     return sum(relevant) / len(relevant) if relevant else None
+
+
+def rejection_errors(results: list[CaseResult]) -> list[str]:
+    return [
+        result.completion.error
+        for result in results
+        if result.role is Role.CANDIDATE
+        and result.completion.status_code in REJECTED_REQUEST_CODES
+        and result.completion.error
+    ]
