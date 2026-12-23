@@ -1,26 +1,28 @@
 import asyncio
 import secrets
 import traceback
+from collections.abc import Iterable
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 
 from shiftlock.checks import evaluate_all
 from shiftlock.config import CONFIG_FILE, TEMPLATE, Config, load_config
-from shiftlock.domain import Decision, Role, TestCase
+from shiftlock.domain import CaseResult, CheckResult, Decision, Role, TestCase, Verdict
 from shiftlock.errors import ConfigError, ExitCode, ShiftlockError, SuiteImportError
 from shiftlock.estimate import estimate_run
+from shiftlock.fix import apply_fix_to_suite, suggest_fix
 from shiftlock.importers.openai_jsonl import import_openai_jsonl
 from shiftlock.pricing import PriceTable, load_prices
 from shiftlock.providers import create_provider
 from shiftlock.providers.base import Provider
-from shiftlock.report import load_decision, new_run_id, write_run
+from shiftlock.report import TITLE_AS_SENT, load_decision, new_run_id, title_with_fix, write_run
 from shiftlock.runner import run_suite
 from shiftlock.security import configure_logging, ensure_workspace, redact
 from shiftlock.suite import load_suite, save_suite, untested_settings
-from shiftlock.verdict import decide
+from shiftlock.verdict import decide, rejection_errors
 
 app = typer.Typer(
     help="Check whether your own prompts still work before you switch LLM models.",
@@ -101,7 +103,10 @@ def import_suite(
 def estimate(config_path: ConfigOption = CONFIG_FILE) -> None:
     """Estimate calls, tokens and worst-case cost without calling any API."""
     config = load_config(config_path)
-    print_estimate(config, load_suite(config.suite), load_prices(config.prices))
+    cases = load_suite(config.suite)
+    if config.fix:
+        apply_fix_to_suite(cases, config.fix)
+    print_estimate(config, cases, load_prices(config.prices))
 
 
 def print_estimate(config: Config, cases: list[TestCase], prices: PriceTable) -> None:
@@ -125,6 +130,7 @@ def run(
     """Run the suite on both models, score the outputs and write a report."""
     config = load_config(config_path)
     cases = load_suite(config.suite)
+    fixed_cases = apply_fix_to_suite(cases, config.fix) if config.fix else []
     prices = load_prices(config.prices)
     failing = {Decision(value.strip()) for value in fail_on.split(",") if value.strip()}
     unpriced = estimate_run(cases, config, prices).unpriced_models
@@ -140,15 +146,39 @@ def run(
         providers.setdefault(target.provider, create_provider(target.provider))
     by_role = {Role.BASELINE: providers[config.baseline.provider], Role.CANDIDATE: providers[config.candidate.provider]}
 
-    outcome = asyncio.run(run_suite(cases, config, by_role, prices))
-    check_results = evaluate_all(cases, outcome.results, config.checks)
-    verdict = decide(cases, outcome.results, check_results, config.thresholds, config.samples_per_case)
-    verdict.reasons.extend(untested_settings(cases, providers.values()))
-    directory = write_run(new_run_id(), config, outcome.results, check_results, verdict, outcome.cost_cap_reached)
+    if config.fix:
+        candidate = by_role[Role.CANDIDATE_WITH_FIX] = by_role[Role.CANDIDATE]
+        unsent = {name for case in fixed_cases for name in candidate.unsent_settings(case)} & config.fix.set.keys()
+        if unsent:
+            raise ConfigError(f"fix: shiftlock can't send {', '.join(sorted(unsent))} to {config.candidate.provider}")
 
-    typer.echo(f"\nVerdict: {verdict.decision.value.upper()}")
-    for reason in verdict.reasons:
-        typer.echo(f"  - {reason}")
+    outcome = asyncio.run(run_suite(cases, config, by_role, prices))
+    as_sent = [result for result in outcome.results if result.role is not Role.CANDIDATE_WITH_FIX]
+    check_results, verdict = judge(cases, as_sent, config, providers.values())
+    checks_with_fix, verdict_with_fix = None, None
+    if config.fix:
+        checks_with_fix, verdict_with_fix = judge(
+            fixed_cases, with_fix_as_candidate(outcome.results), config, providers.values()
+        )
+        checks_with_fix = [
+            check.model_copy(update={"role": Role.CANDIDATE_WITH_FIX}) if check.role is Role.CANDIDATE else check
+            for check in checks_with_fix
+        ]
+    elif suggestion := suggest_fix(config.candidate.model, rejection_errors(as_sent)):
+        verdict.reasons.append(str(suggestion))
+    directory = write_run(
+        new_run_id(),
+        config,
+        outcome.results,
+        check_results,
+        verdict,
+        outcome.cost_cap_reached,
+        checks_with_fix,
+        verdict_with_fix,
+    )
+
+    typer.echo("")
+    print_verdicts(load_decision(directory.name)[1], "Verdict")
     if outcome.cost_cap_reached:
         typer.echo(f"  - stopped early: max_cost_usd ${config.max_cost_usd} reached")
     typer.echo(f"Report: {directory / 'report.html'}")
@@ -158,6 +188,37 @@ def run(
     raise typer.Exit(DECISION_EXIT_CODES[verdict.decision] if verdict.decision in failing else ExitCode.GO)
 
 
+def judge(
+    cases: list[TestCase], results: list[CaseResult], config: Config, providers: Iterable[Provider]
+) -> tuple[list[CheckResult], Verdict]:
+    check_results = evaluate_all(cases, results, config.checks)
+    verdict = decide(cases, results, check_results, config.thresholds, config.samples_per_case)
+    verdict.reasons.extend(untested_settings(cases, providers))
+    return check_results, verdict
+
+
+def with_fix_as_candidate(results: list[CaseResult]) -> list[CaseResult]:
+    """The old model's answers next to the retested ones, so the same rules judge both rounds."""
+    return [
+        result.model_copy(update={"role": Role.CANDIDATE}) if result.role is Role.CANDIDATE_WITH_FIX else result
+        for result in results
+        if result.role is not Role.CANDIDATE
+    ]
+
+
+def print_verdicts(decision: dict[str, Any], heading: str) -> None:
+    verdicts = [(heading, decision["verdict"])]
+    if "verdict_with_fix" in decision:
+        verdicts = [
+            (TITLE_AS_SENT, decision["verdict"]),
+            (title_with_fix(decision["fix_summary"]), decision["verdict_with_fix"]),
+        ]
+    for title, verdict in verdicts:
+        typer.echo(f"{title}: {verdict['decision'].upper()}")
+        for reason in verdict["reasons"]:
+            typer.echo(f"  - {reason}")
+
+
 @app.command()
 def report(run_id: Annotated[str | None, typer.Argument(help="Run ID; defaults to the latest run.")] = None) -> None:
     """Show the verdict of a previous run."""
@@ -165,10 +226,7 @@ def report(run_id: Annotated[str | None, typer.Argument(help="Run ID; defaults t
         found_id, decision = load_decision(run_id)
     except (FileNotFoundError, OSError) as error:
         raise ConfigError(str(error)) from error
-    verdict = decision["verdict"]
-    typer.echo(f"Run {found_id}: {verdict['decision'].upper()}")
-    for reason in verdict["reasons"]:
-        typer.echo(f"  - {reason}")
+    print_verdicts(decision, f"Run {found_id}")
     typer.echo(f"Report: .shiftlock/runs/{found_id}/report.html")
 
 

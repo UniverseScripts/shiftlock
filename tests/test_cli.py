@@ -65,7 +65,7 @@ def test_fail_on_controls_exit_code(workspace: Path, monkeypatch: pytest.MonkeyP
 def test_estimate_and_report_commands(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     prepare(workspace, monkeypatch)
     estimate = runner.invoke(cli.app, ["estimate"])
-    assert "4 case(s), 8 call(s)" in estimate.output
+    assert "4 case(s), 24 call(s)" in estimate.output  # 2 models, 3 tries each
     assert "unknown" in estimate.output
     runner.invoke(cli.app, ["run", "--yes"])
     assert "NO-GO" in runner.invoke(cli.app, ["report"]).output
@@ -172,3 +172,96 @@ def test_verdict_names_settings_that_were_not_tested(workspace: Path, monkeypatc
     assert result.exit_code == ExitCode.GO, result.output
     assert "not tested: stream (2 case(s))" in result.output
     assert "not tested: stream (2 case(s))" in runner.invoke(cli.app, ["report"]).output
+
+
+FIX = "fix:\n  set: {reasoning_effort: none}\n"
+
+
+def run_with_fix(workspace: Path, monkeypatch: pytest.MonkeyPatch, fix: str, candidate: str = "new-model") -> Result:
+    """Two tool requests. The new model needs reasoning_effort 'none'; the old one rejects that setting."""
+
+    def reject(body: dict[str, Any]) -> str | None:
+        if body["model"] == "base-model":
+            return "Unrecognized request argument supplied: reasoning_effort" if "reasoning_effort" in body else None
+        if body.get("reasoning_effort") != "none":
+            return "Function tools conflict with the default 'reasoning_effort'"
+        return None
+
+    prepare(workspace, monkeypatch)
+    monkeypatch.setattr(cli, "create_provider", lambda name: openai_with_fake_api(reject))
+    lines = [
+        {"custom_id": str(number), "body": {"messages": [{"role": "user", "content": "hi"}], "tools": [LOOKUP_TOOL]}}
+        for number in range(2)
+    ]
+    Path("log.jsonl").write_text("\n".join(json.dumps(line) for line in lines), encoding="utf-8")
+    config = Path("shiftlock.yaml").read_text(encoding="utf-8").replace("new-model", candidate)
+    config = config.replace("max_latency_increase: 0.20", "max_latency_increase: 1000")
+    Path("shiftlock.yaml").write_text(config + fix, encoding="utf-8")
+    assert runner.invoke(cli.app, ["import", "log.jsonl"]).exit_code == 0
+    return runner.invoke(cli.app, ["run", "--yes"])
+
+
+def test_run_with_a_fix_gives_two_verdicts_and_todays_decides_the_exit_code(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = run_with_fix(workspace, monkeypatch, FIX)
+    assert result.exit_code == ExitCode.NO_GO, result.output
+    for output in (result.output, runner.invoke(cli.app, ["report"]).output):
+        assert "As you send it now: NO-GO" in output
+        assert "With your fix (set reasoning_effort=none): GO" in output
+
+    run_directory = next(Path(".shiftlock/runs").iterdir())
+    decision = json.loads((run_directory / "decision.json").read_text(encoding="utf-8"))
+    assert decision["verdict"]["decision"] == "no-go"
+    assert decision["verdict_with_fix"]["decision"] == "go"
+    assert decision["fix"] == {"set": {"reasoning_effort": "none"}, "remove": []}
+    html = (run_directory / "report.html").read_text(encoding="utf-8")
+    today, with_fix = html.split("With your fix")
+    assert "As you send it now" in today
+    assert today.count("request_rejected") == 2, "each rejected request is listed once, not once per try"
+    assert "request_rejected" not in with_fix
+
+
+def test_run_without_a_fix_suggests_the_documented_one(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    result = run_with_fix(workspace, monkeypatch, "", candidate="gpt-6-luna")
+    assert "Verdict: NO-GO" in result.output
+    assert "documented fix to try" in result.output
+    assert "set: {reasoning_effort: none}" in result.output
+
+
+def test_fix_the_provider_adapter_cannot_send_is_an_error(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(FakeProvider, "unsent_settings", lambda self, case: sorted(case.settings))
+    prepare(workspace, monkeypatch)
+    Path("shiftlock.yaml").write_text(Path("shiftlock.yaml").read_text() + FIX, encoding="utf-8")
+    result = runner.invoke(cli.app, ["run", "--yes"])
+    assert isinstance(result.exception, cli.ConfigError)
+    assert "reasoning_effort" in str(result.exception)
+
+
+def test_estimate_refuses_a_fix_that_changes_nothing(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    prepare(workspace, monkeypatch)
+    Path("shiftlock.yaml").write_text(Path("shiftlock.yaml").read_text() + "fix: {remove: [stopp]}\n", encoding="utf-8")
+    assert isinstance(runner.invoke(cli.app, ["estimate"]).exception, cli.ConfigError)
+
+
+def test_wrong_answer_with_the_fix_is_stored_and_shown_under_the_fix(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def worse_with_fix(case: TestCase, model: str) -> Completion | ProviderError:
+        return completion("BROKEN-BY-THE-FIX") if case.settings else answer(case, "base-model")
+
+    prepare(workspace, monkeypatch, worse_with_fix)
+    Path("shiftlock.yaml").write_text(Path("shiftlock.yaml").read_text() + FIX, encoding="utf-8")
+    result = runner.invoke(cli.app, ["run", "--yes"])
+    assert result.exit_code == ExitCode.GO, result.output
+    assert "As you send it now: GO" in result.output
+    assert "With your fix (set reasoning_effort=none): NO-GO" in result.output
+    assert "failed 3 of 3 tries" in result.output
+
+    run_directory = next(Path(".shiftlock/runs").iterdir())
+    html = (run_directory / "report.html").read_text(encoding="utf-8")
+    today, with_fix = html.split("With your fix")
+    assert "BROKEN-BY-THE-FIX" not in today
+    assert "BROKEN-BY-THE-FIX" in with_fix
+    scores = [json.loads(line) for line in (run_directory / "scores.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert {score["role"] for score in scores if not score["passed"]} == {"candidate_with_fix"}

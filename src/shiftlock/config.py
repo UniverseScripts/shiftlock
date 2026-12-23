@@ -1,15 +1,18 @@
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal, Self
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from shiftlock.errors import ConfigError
+from shiftlock.importers.openai_jsonl import UNREPLAYABLE
 
 CONFIG_FILE = Path("shiftlock.yaml")
 
 ProviderName = Literal["openai", "anthropic"]
 CheckKind = Literal["contains", "not_contains", "regex", "max_latency_ms", "max_cost_usd"]
+NOT_SETTINGS = {"model", "messages", "tools", "tool_choice", "response_format"}
+TOKEN_LIMITS = {"max_tokens", "max_completion_tokens"}
 
 
 class StrictModel(BaseModel):
@@ -34,6 +37,35 @@ class Thresholds(StrictModel):
     max_latency_increase: float = Field(default=0.20, ge=0)
 
 
+class FixConfig(StrictModel):
+    """A change to the request settings. Only a second round of calls to the candidate gets it."""
+
+    set: dict[str, Any] = {}
+    remove: list[str] = []
+
+    @model_validator(mode="after")
+    def check_settings(self) -> Self:
+        names = [*self.set, *self.remove]
+        problems = {
+            "needs at least one setting under `set` or `remove`": not names,
+            f"can only change settings, not {', '.join(sorted(NOT_SETTINGS))}": NOT_SETTINGS.intersection(names),
+            f"can't use {', '.join(UNREPLAYABLE)}: shiftlock doesn't send them": UNREPLAYABLE.keys() & names,
+            "has a setting under both `set` and `remove`": self.set.keys() & self.remove,
+            "has an empty value under `set`; use `remove` instead": None in self.set.values(),
+            "sets both max_tokens and max_completion_tokens": len(TOKEN_LIMITS & self.set.keys()) > 1,
+            "can't remove max_completion_tokens: shiftlock always sends a limit": "max_completion_tokens"
+            in self.remove,
+            "needs a whole number above 0 as the token limit": any(
+                type(self.set[name]) is not int or self.set[name] < 1 for name in TOKEN_LIMITS & self.set.keys()
+            ),
+            "needs a number as the temperature": type(self.set.get("temperature", 1)) not in (int, float),
+        }
+        for problem, found in problems.items():
+            if found:
+                raise ValueError(problem)
+        return self
+
+
 class Config(StrictModel):
     version: Literal[1]
     suite: Path
@@ -46,6 +78,7 @@ class Config(StrictModel):
     max_tokens: int = Field(default=1024, ge=1)
     max_cost_usd: float | None = Field(default=None, gt=0)
     prices: Path | None = None
+    fix: FixConfig | None = None
 
 
 TEMPLATE = """\
@@ -57,7 +90,7 @@ baseline:
 candidate:
   provider: anthropic
   model: replace-with-replacement-model-id
-samples_per_case: 1
+samples_per_case: 3
 concurrency: 4
 max_tokens: 1024
 max_cost_usd: 5
@@ -67,6 +100,10 @@ thresholds:
   max_cost_increase: 0.20
   max_latency_increase: 0.20
 checks: []
+# To retest with a change you plan to make, uncomment this. Only the new model gets the change.
+# fix:
+#   set: {reasoning_effort: none}
+#   remove: [stop]
 """
 
 

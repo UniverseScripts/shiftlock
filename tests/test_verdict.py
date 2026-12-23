@@ -90,3 +90,15 @@ def test_server_errors_are_not_treated_as_rejections() -> None:
     failed = Completion(api="fake", latency_ms=0, outcome=Outcome.ERROR, status_code=500, error="HTTP 500")
     verdict = verdict_for([(completion(GOOD), failed), (completion(GOOD), completion(GOOD))])
     assert verdict.decision is Decision.INCONCLUSIVE
+
+
+def test_reason_names_the_failing_case_and_how_many_tries_failed() -> None:
+    case = schema_case("c0")
+    results = [
+        CaseResult(case_id="c0", sample=sample, role=role, provider="fake", model="m", completion=completion(text))
+        for role, texts in ((Role.BASELINE, [GOOD] * 3), (Role.CANDIDATE, [GOOD, BAD, GOOD]))
+        for sample, text in enumerate(texts)
+    ]
+    verdict = decide([case], results, evaluate_all([case], results, []), Thresholds(min_cases=1), samples_per_case=3)
+    assert verdict.decision is Decision.NO_GO
+    assert "c0 failed 1 of 3 tries (json_valid)" in " ".join(verdict.reasons)

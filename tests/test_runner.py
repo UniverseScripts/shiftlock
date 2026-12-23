@@ -20,7 +20,7 @@ async def no_sleep(_: float) -> None:
 
 def run(provider: FakeProvider, cases: list[TestCase], **config_overrides: object) -> RunOutcome:
     config = make_config(**config_overrides)
-    return asyncio.run(run_suite(cases, config, {Role.BASELINE: provider, Role.CANDIDATE: provider}, PRICES, no_sleep))
+    return asyncio.run(run_suite(cases, config, {role: provider for role in Role}, PRICES, no_sleep))
 
 
 def test_runs_every_case_sample_and_role() -> None:
