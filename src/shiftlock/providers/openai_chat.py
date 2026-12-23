@@ -21,7 +21,9 @@ class OpenAIChat:
         request: dict[str, Any] = {
             "model": model,
             "messages": case.messages,
-            "max_completion_tokens": case.max_tokens or max_tokens,
+            case.max_tokens_field: case.max_tokens or max_tokens,
+            # Not keyword arguments: the API must judge every setting, including ones this SDK doesn't know.
+            "extra_body": case.settings,
         }
         if case.tools:
             request["tools"] = case.tools
@@ -67,3 +69,6 @@ class OpenAIChat:
             latency_ms=latency_ms,
             outcome=outcome,
         )
+
+    def unsent_settings(self, case: TestCase) -> list[str]:
+        return []

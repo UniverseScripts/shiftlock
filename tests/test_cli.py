@@ -2,15 +2,16 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
-from typer.testing import CliRunner
+from typer.testing import CliRunner, Result
 
 from shiftlock import cli
 from shiftlock.domain import Completion, TestCase
 from shiftlock.errors import ExitCode, ProviderError
 from shiftlock.providers.base import provider_error
-from tests.conftest import FakeProvider, completion, tool_call
+from tests.conftest import LOOKUP_TOOL, FakeProvider, completion, openai_with_fake_api, tool_call
 
 EXAMPLE = Path(__file__).parent.parent / "examples" / "sample.jsonl"
 FAKE_KEY = "sk-test-DO-NOT-LEAK-1234567890abcdef"
@@ -121,3 +122,53 @@ def test_outputs_are_private(workspace: Path, monkeypatch: pytest.MonkeyPatch) -
     runner.invoke(cli.app, ["run", "--yes"])
     for path in Path(".shiftlock").rglob("*"):
         assert path.stat().st_mode & 0o077 == 0, path
+
+
+def run_against_strict_model(workspace: Path, monkeypatch: pytest.MonkeyPatch, settings: dict[str, object]) -> Result:
+    """Two requests with the given settings; the new model has gpt-6-luna's documented and reported limits."""
+
+    def reject(body: dict[str, Any]) -> str | None:
+        if body["model"] != "new-model":
+            return None
+        for name in ("stop", "max_tokens"):
+            if name in body:
+                return f"Unsupported parameter: '{name}'"
+        if "tools" in body and body.get("reasoning_effort") != "none":
+            return "Function tools need reasoning_effort 'none'"
+        return None
+
+    prepare(workspace, monkeypatch)
+    monkeypatch.setattr(cli, "create_provider", lambda name: openai_with_fake_api(reject))
+    lines = [
+        {"custom_id": str(number), "body": {"messages": [{"role": "user", "content": "hi"}], **settings}}
+        for number in range(2)
+    ]
+    Path("log.jsonl").write_text("\n".join(json.dumps(line) for line in lines), encoding="utf-8")
+    config = Path("shiftlock.yaml").read_text(encoding="utf-8")
+    config = config.replace("max_latency_increase: 0.20", "max_latency_increase: 1000")
+    Path("shiftlock.yaml").write_text(config, encoding="utf-8")
+    imported = runner.invoke(cli.app, ["import", "log.jsonl"])
+    assert imported.exit_code == 0, imported.output
+    return runner.invoke(cli.app, ["run", "--yes"])
+
+
+@pytest.mark.parametrize("settings", [{"stop": ["END"]}, {"max_tokens": 200}])
+def test_setting_the_new_model_rejects_is_a_no_go(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch, settings: dict[str, object]
+) -> None:
+    result = run_against_strict_model(workspace, monkeypatch, settings)
+    assert result.exit_code == ExitCode.NO_GO, result.output
+    assert "Unsupported parameter" in result.output
+
+
+def test_fix_already_in_the_request_is_a_go(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    settings: dict[str, object] = {"tools": [LOOKUP_TOOL], "reasoning_effort": "none"}
+    result = run_against_strict_model(workspace, monkeypatch, settings)
+    assert result.exit_code == ExitCode.GO, result.output
+
+
+def test_verdict_names_settings_that_were_not_tested(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    result = run_against_strict_model(workspace, monkeypatch, {"stream": True})
+    assert result.exit_code == ExitCode.GO, result.output
+    assert "not tested: stream (2 case(s))" in result.output
+    assert "not tested: stream (2 case(s))" in runner.invoke(cli.app, ["report"]).output

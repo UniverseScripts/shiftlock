@@ -18,7 +18,7 @@ class Estimate:
 
 
 def estimate_input_tokens(case: TestCase) -> int:
-    return len(json.dumps([case.messages, case.tools, case.output_schema])) // CHARACTERS_PER_TOKEN + 1
+    return len(json.dumps([case.messages, case.tools, case.output_schema, case.settings])) // CHARACTERS_PER_TOKEN + 1
 
 
 def worst_case_cost(case: TestCase, provider: str, model: str, config: Config, prices: PriceTable) -> float | None:

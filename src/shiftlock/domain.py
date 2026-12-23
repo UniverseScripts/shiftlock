@@ -42,6 +42,11 @@ class TestCase(BaseModel):
     output_schema: dict[str, Any] | None = None
     temperature: float | None = None
     max_tokens: int | None = None
+    max_tokens_field: str = "max_completion_tokens"
+    settings: dict[str, Any] = {}
+    """Every other request setting, sent to the provider exactly as logged."""
+    not_replayed: list[str] = []
+    """Settings in the log that shiftlock can't send, so the verdict doesn't cover them."""
     expected_text: str | None = None
     expected_tool_calls: list[ToolCall] | None = None
     has_personal_data: bool = False

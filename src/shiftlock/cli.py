@@ -19,7 +19,7 @@ from shiftlock.providers.base import Provider
 from shiftlock.report import load_decision, new_run_id, write_run
 from shiftlock.runner import run_suite
 from shiftlock.security import configure_logging, ensure_workspace, redact
-from shiftlock.suite import load_suite, save_suite
+from shiftlock.suite import load_suite, save_suite, untested_settings
 from shiftlock.verdict import decide
 
 app = typer.Typer(
@@ -93,6 +93,8 @@ def import_suite(
     ensure_workspace()
     path = save_suite(cases, name)
     typer.echo(f"Imported {len(cases)} case(s) to {path} ({len(result.issues)} skipped).")
+    for note in untested_settings(cases):
+        typer.echo(f"  - {note}")
 
 
 @app.command()
@@ -141,6 +143,7 @@ def run(
     outcome = asyncio.run(run_suite(cases, config, by_role, prices))
     check_results = evaluate_all(cases, outcome.results, config.checks)
     verdict = decide(cases, outcome.results, check_results, config.thresholds, config.samples_per_case)
+    verdict.reasons.extend(untested_settings(cases, providers.values()))
     directory = write_run(new_run_id(), config, outcome.results, check_results, verdict, outcome.cost_cap_reached)
 
     typer.echo(f"\nVerdict: {verdict.decision.value.upper()}")

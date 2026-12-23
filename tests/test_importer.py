@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from shiftlock.importers.openai_jsonl import import_openai_jsonl
 from tests.conftest import LOOKUP_TOOL, SCHEMA
 
@@ -92,3 +94,41 @@ def test_personal_data_is_flagged(tmp_path: Path) -> None:
     ]
     result = import_openai_jsonl(write_lines(tmp_path / "pii.jsonl", records))
     assert [case.has_personal_data for case in result.cases] == [True, True, False]
+
+
+def batch_record(**body: object) -> dict[str, object]:
+    return {"custom_id": "a", "body": {"model": "any", "messages": [{"role": "user", "content": "hi"}], **body}}
+
+
+def test_batch_shape_keeps_every_other_setting(tmp_path: Path) -> None:
+    settings = {"stop": ["END"], "top_p": 0.9, "reasoning_effort": "none", "setting_from_the_future": 1}
+    case = import_openai_jsonl(write_lines(tmp_path / "x.jsonl", [batch_record(**settings)])).cases[0]
+    assert case.settings == settings
+    assert case.not_replayed == []
+
+
+@pytest.mark.parametrize("name", ["max_tokens", "max_completion_tokens"])
+def test_token_limit_keeps_the_name_the_request_used(tmp_path: Path, name: str) -> None:
+    case = import_openai_jsonl(write_lines(tmp_path / "x.jsonl", [batch_record(**{name: 200})])).cases[0]
+    assert (case.max_tokens, case.max_tokens_field) == (200, name)
+
+
+def test_settings_that_cannot_be_replayed_are_named(tmp_path: Path) -> None:
+    changed = batch_record(stream=True, n=3, service_tier="flex", metadata={"team": "x"})
+    defaults = {**batch_record(stream=False, n=1, metadata=None, stop=None), "custom_id": "b"}
+    cases = import_openai_jsonl(write_lines(tmp_path / "x.jsonl", [changed, defaults])).cases
+    assert cases[0].not_replayed == ["metadata", "n", "service_tier", "stream"]
+    assert [case.settings for case in cases] == [{}, {}]
+    assert cases[1].not_replayed == []
+
+
+def test_flat_shape_replays_known_settings_and_names_unknown_keys(tmp_path: Path) -> None:
+    record = {"messages": [{"role": "user", "content": "hi"}], "parallel_tool_calls": False, "source": "crm"}
+    case = import_openai_jsonl(write_lines(tmp_path / "x.jsonl", [record])).cases[0]
+    assert case.settings == {"parallel_tool_calls": False}
+    assert case.not_replayed == ["source"]
+
+
+def test_personal_data_in_settings_is_flagged(tmp_path: Path) -> None:
+    case = import_openai_jsonl(write_lines(tmp_path / "x.jsonl", [batch_record(user="jane.doe@example.com")])).cases[0]
+    assert case.has_personal_data

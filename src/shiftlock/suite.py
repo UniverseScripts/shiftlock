@@ -1,9 +1,12 @@
+from collections import Counter
+from collections.abc import Iterable
 from pathlib import Path
 
 from pydantic import ValidationError
 
 from shiftlock.domain import TestCase
 from shiftlock.errors import ConfigError
+from shiftlock.providers.base import Provider
 from shiftlock.security import WORKSPACE, write_private_file
 
 SUITES = WORKSPACE / "suites"
@@ -24,3 +27,16 @@ def load_suite(path: Path) -> list[TestCase]:
         ]
     except ValidationError as error:
         raise ConfigError(f"suite {path} is corrupt: {error.error_count()} invalid records") from error
+
+
+def untested_settings(cases: list[TestCase], providers: Iterable[Provider] = ()) -> list[str]:
+    """One line naming the logged settings that a run doesn't send, or nothing if it sends them all."""
+    providers = list(providers)
+    counts = Counter(
+        name
+        for case in cases
+        for name in {*case.not_replayed, *(name for provider in providers for name in provider.unsent_settings(case))}
+    )
+    if not counts:
+        return []
+    return ["not tested: " + ", ".join(f"{name} ({count} case(s))" for name, count in sorted(counts.items()))]

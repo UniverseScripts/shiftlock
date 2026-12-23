@@ -7,10 +7,24 @@ from pathlib import Path
 from typing import Any
 
 from jsonschema import Draft202012Validator, SchemaError
+from openai.types.chat.completion_create_params import CompletionCreateParamsBase
 
 from shiftlock.domain import TestCase, ToolCall
 
 ROLES = {"system", "developer", "user", "assistant", "tool"}
+READ_FIELDS = {"model", "messages", "tools", "tool_choice", "response_format", "temperature"}
+RECORD_FIELDS = {"custom_id", "id", "method", "url"}
+KNOWN_SETTINGS = set(CompletionCreateParamsBase.__annotations__)
+# Settings shiftlock can't replay, with the values that change nothing. It reads one whole answer per call, prices
+# calls at the standard tier (the cost cap depends on it), and must not add test runs to the provider's stored logs.
+UNREPLAYABLE: dict[str, tuple[Any, ...]] = {
+    "stream": (False,),
+    "stream_options": (),
+    "n": (1,),
+    "service_tier": ("auto", "default"),
+    "store": (False,),
+    "metadata": (),
+}
 PERSONAL_DATA_PATTERNS = [
     re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+"),
     re.compile(r"\+?\d[\d\s().-]{8,}\d"),
@@ -84,19 +98,49 @@ def parse_record(record: Any, default_id: str) -> TestCase:
         except SchemaError as error:
             raise ValueError(f"invalid JSON schema in response_format: {error.message}") from error
 
+    max_tokens_field = "max_tokens" if body.get("max_tokens") else "max_completion_tokens"
+    if body.get("max_completion_tokens"):
+        max_tokens_field = "max_completion_tokens"
+    settings, not_replayed = split_settings(body, max_tokens_field, is_request="body" in record)
+
     return TestCase(
-        id=str(record.get("custom_id") or body.get("metadata", {}).get("id") or default_id),
+        id=str(record.get("custom_id") or (body.get("metadata") or {}).get("id") or default_id),
         messages=messages,
         tools=tools,
         tool_choice=body.get("tool_choice"),
         response_format=response_format,
         output_schema=output_schema,
         temperature=body.get("temperature"),
-        max_tokens=body.get("max_completion_tokens") or body.get("max_tokens"),
+        max_tokens=body.get(max_tokens_field),
+        max_tokens_field=max_tokens_field,
+        settings=settings,
+        not_replayed=not_replayed,
         expected_text=expected_text,
         expected_tool_calls=expected_tool_calls,
-        has_personal_data=contains_personal_data(messages),
+        has_personal_data=contains_personal_data(messages, settings),
     )
+
+
+def split_settings(body: dict[str, Any], max_tokens_field: str, is_request: bool) -> tuple[dict[str, Any], list[str]]:
+    """Split the remaining fields into settings to send as logged and names shiftlock can't replay.
+
+    A Batch `body` is a real request, so unknown fields are sent and the API decides. A flat line can also hold the
+    team's own keys, so only known settings are sent. A null means the setting was not used.
+    """
+    already_read = READ_FIELDS | {max_tokens_field} | (set() if is_request else RECORD_FIELDS)
+    settings: dict[str, Any] = {}
+    not_replayed: list[str] = []
+    for name, value in body.items():
+        if name in already_read or value is None:
+            continue
+        if name in UNREPLAYABLE:
+            if value not in UNREPLAYABLE[name]:
+                not_replayed.append(name)
+        elif is_request or name in KNOWN_SETTINGS:
+            settings[name] = value
+        else:
+            not_replayed.append(name)
+    return settings, sorted(not_replayed)
 
 
 def parse_tool_call(call: dict[str, Any]) -> ToolCall:
@@ -117,6 +161,6 @@ def parse_arguments(raw_arguments: str) -> dict[str, Any] | None:
     return arguments if isinstance(arguments, dict) else None
 
 
-def contains_personal_data(messages: list[dict[str, Any]]) -> bool:
-    text = json.dumps([message.get("content") for message in messages])
+def contains_personal_data(messages: list[dict[str, Any]], settings: dict[str, Any]) -> bool:
+    text = json.dumps([[message.get("content") for message in messages], settings])
     return any(pattern.search(text) for pattern in PERSONAL_DATA_PATTERNS)
