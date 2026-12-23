@@ -7,7 +7,7 @@ from pydantic import SecretStr
 from shiftlock.domain import Outcome
 from shiftlock.providers.anthropic_messages import AnthropicMessages, translate_messages, translate_tool_choice
 from shiftlock.providers.openai_chat import OpenAIChat
-from tests.conftest import LOOKUP_TOOL, SCHEMA, schema_case, tool_case
+from tests.conftest import LOOKUP_TOOL, SCHEMA, openai_with_fake_api, schema_case, tool_case
 
 
 class Recorder:
@@ -97,3 +97,35 @@ def test_openai_replays_request_and_detects_truncation() -> None:
     assert recorder.request["response_format"]["type"] == "json_schema"
     assert recorder.request["max_completion_tokens"] == 128
     assert completion.outcome is Outcome.TRUNCATED
+
+
+def test_openai_sends_settings_and_token_limit_as_logged() -> None:
+    bodies: list[dict[str, Any]] = []
+    case = schema_case().model_copy(
+        update={
+            "settings": {"stop": ["END"], "reasoning_effort": "none", "setting_from_the_future": 1},
+            "max_tokens": 200,
+            "max_tokens_field": "max_tokens",
+        }
+    )
+    asyncio.run(openai_with_fake_api(lambda body: bodies.append(body)).complete(case, "gpt-x", 256))
+    sent = bodies[0]
+    assert sent["stop"] == ["END"]
+    assert sent["reasoning_effort"] == "none"
+    assert sent["setting_from_the_future"] == 1
+    assert sent["max_tokens"] == 200
+    assert "max_completion_tokens" not in sent
+
+
+def test_anthropic_translates_stop_and_top_p_and_names_the_rest() -> None:
+    adapter = AnthropicMessages(SecretStr("test"))
+    response = SimpleNamespace(
+        content=[], usage=SimpleNamespace(input_tokens=1, output_tokens=1), stop_reason="stop_sequence"
+    )
+    recorder = Recorder(response)
+    adapter._client = SimpleNamespace(messages=recorder)  # type: ignore[assignment]
+    case = schema_case().model_copy(update={"settings": {"stop": "END", "top_p": 0.9, "seed": 7}, "temperature": 0})
+    asyncio.run(adapter.complete(case, "claude-x", 256))
+    assert recorder.request["stop_sequences"] == ["END"]
+    assert recorder.request["extra_body"] == {"temperature": 0, "top_p": 0.9}
+    assert adapter.unsent_settings(case) == ["seed"]

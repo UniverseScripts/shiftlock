@@ -2,14 +2,20 @@ import json
 import logging
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
+import httpx2
+import openai
 import pytest
+from pydantic import SecretStr
 
 from shiftlock.config import Config
 from shiftlock.domain import Completion, Outcome, TestCase, ToolCall
 from shiftlock.errors import ProviderError
+from shiftlock.providers.openai_chat import OpenAIChat
 
 Responder = Callable[[TestCase, str], Completion | ProviderError]
+Reject = Callable[[dict[str, Any]], str | None]
 
 
 class FakeProvider:
@@ -25,6 +31,38 @@ class FakeProvider:
         if isinstance(response, ProviderError):
             raise response
         return response
+
+    def unsent_settings(self, case: TestCase) -> list[str]:
+        return []
+
+
+def openai_with_fake_api(reject: Reject) -> OpenAIChat:
+    """The real OpenAI adapter and SDK over an in-memory API. `reject` returns an error message for a 400, or None."""
+
+    def handle(request: httpx2.Request) -> httpx2.Response:
+        body = json.loads(request.content)
+        message = reject(body)
+        if message:
+            return httpx2.Response(400, json={"error": {"message": message, "type": "invalid_request_error"}})
+        choice = {"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "ok"}}
+        usage = {"prompt_tokens": 5, "completion_tokens": 1, "total_tokens": 6}
+        return httpx2.Response(
+            200,
+            json={
+                "id": "x",
+                "object": "chat.completion",
+                "created": 1,
+                "model": body["model"],
+                "choices": [choice],
+                "usage": usage,
+            },
+        )
+
+    adapter = OpenAIChat(SecretStr("test"))
+    adapter._client = openai.AsyncOpenAI(
+        api_key="test", max_retries=0, http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handle))
+    )
+    return adapter
 
 
 def completion(text: str | None = None, tool_calls: list[ToolCall] | None = None, **fields: object) -> Completion:

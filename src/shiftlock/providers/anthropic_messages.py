@@ -12,6 +12,7 @@ from shiftlock.providers.base import provider_error
 
 # SDK 2.x defaults to 2026-10-21, which rejects temperature on every model; replay logs as production sends them.
 API_VERSION = "2023-06-01"
+TRANSLATED_SETTINGS = {"stop", "top_p"}
 
 
 class AnthropicMessages:
@@ -40,9 +41,14 @@ class AnthropicMessages:
                 request["tool_choice"] = tool_choice
         if case.output_schema is not None:
             request["output_config"] = {"format": {"type": "json_schema", "schema": case.output_schema}}
-        if case.temperature is not None:
-            # The SDK no longer exposes temperature; send it anyway so the API decides, as in production.
-            request["extra_body"] = {"temperature": case.temperature}
+        if "stop" in case.settings:
+            stop = case.settings["stop"]
+            request["stop_sequences"] = [stop] if isinstance(stop, str) else stop
+        sampling = {"temperature": case.temperature, "top_p": case.settings.get("top_p")}
+        sampling = {name: value for name, value in sampling.items() if value is not None}
+        if sampling:
+            # The SDK no longer exposes these; send them anyway so the API decides, as in production.
+            request["extra_body"] = sampling
 
         started = time.perf_counter()
         try:
@@ -69,6 +75,9 @@ class AnthropicMessages:
             latency_ms=latency_ms,
             outcome=outcomes.get(response.stop_reason or "", Outcome.COMPLETE),
         )
+
+    def unsent_settings(self, case: TestCase) -> list[str]:
+        return sorted(set(case.settings) - TRANSLATED_SETTINGS)
 
 
 def translate_messages(messages: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:

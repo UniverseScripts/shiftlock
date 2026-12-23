@@ -31,12 +31,15 @@ shiftlock report                 # show the latest verdict again
 The input is a JSONL file in one of two OpenAI chat-completions shapes:
 
 - **Batch API:** `{"custom_id": ..., "body": {"messages": [...], "tools": [...], "response_format": {...}}}`.
-  Settings such as `temperature`, `tool_choice` and `max_completion_tokens` are replayed as
-  given.
+  Every other setting in `body` (`temperature`, `stop`, `reasoning_effort` and so on) is sent
+  exactly as logged. The exceptions are `stream`, `stream_options`, `n`, `service_tier`, `store`
+  and `metadata`, which shiftlock can't replay. If your log uses them, the import and the verdict
+  say "not tested" and name them.
 - **Fine-tuning:** `{"messages": [...], "tools": [...]}`. A final assistant message becomes the
   expected answer, and its tool calls are compared exactly.
 
-Anthropic runs use the same file: shiftlock translates messages, tools and JSON schemas for you.
+Anthropic runs use the same file: shiftlock translates messages, tools, JSON schemas, `stop` and
+`top_p` for you. Settings with no Anthropic equivalent are named as "not tested".
 
 ## Checks
 

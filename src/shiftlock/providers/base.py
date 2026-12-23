@@ -12,6 +12,10 @@ class Provider(Protocol):
 
     async def complete(self, case: TestCase, model: str, max_tokens: int) -> Completion: ...
 
+    def unsent_settings(self, case: TestCase) -> list[str]:
+        """Names in `case.settings` that this provider has no equivalent for."""
+        ...
+
 
 def provider_error(message: str, status_code: int | None, retry_after_header: str | None) -> ProviderError:
     retry_after = None
