@@ -237,6 +237,44 @@ def test_run_with_a_fix_that_is_not_enough_suggests_the_rest(workspace: Path, mo
     assert "change it to `fix: {set: {reasoning_effort: none, verbosity: low}}`" in with_fix
 
 
+def test_connections_are_closed_after_a_run(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A client that stays open prints "Event loop is closed" as soon as a second check runs in the same process."""
+    prepare(workspace, monkeypatch)
+    provider = FakeProvider(answer)
+    monkeypatch.setattr(compare, "create_provider", lambda name: provider)
+    assert runner.invoke(cli.app, ["run", "--yes"]).exit_code == ExitCode.NO_GO
+    assert provider.closed == 1
+
+
+def test_run_says_when_no_setting_helps(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    result = run_with_fix(workspace, monkeypatch, "", candidate="gpt-6.2-sol")
+    assert result.exit_code == ExitCode.NO_GO, result.output
+    assert "- no setting makes gpt-6.2-sol accept function tools" in result.output
+    assert "fix to try" not in result.output
+
+
+def test_a_known_server_error_gets_the_fix_too(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """OpenAI's documented change makes gpt-6-luna answer HTTP 500 to every request with a penalty."""
+
+    def responder(case: TestCase, model: str) -> Completion | ProviderError:
+        if model == "gpt-6-luna" and case.settings.get("reasoning_effort") == "none":
+            return ProviderError("HTTP 500: The server had an error", status_code=500, retryable=False)
+        return (
+            completion("ok")
+            if model == "base-model"
+            else ProviderError("HTTP 400: no", status_code=400, retryable=False)
+        )
+
+    prepare(workspace, monkeypatch, responder)
+    body = {"messages": [{"role": "user", "content": "hi"}], "presence_penalty": 0.5}
+    Path("log.jsonl").write_text(json.dumps({"custom_id": "1", "body": body}), encoding="utf-8")
+    config = Path("shiftlock.yaml").read_text(encoding="utf-8").replace("new-model", "gpt-6-luna")
+    Path("shiftlock.yaml").write_text(config + FIX, encoding="utf-8")
+    assert runner.invoke(cli.app, ["import", "log.jsonl"]).exit_code == 0
+    result = runner.invoke(cli.app, ["run", "--yes"])
+    assert "change it to `fix: {remove: [presence_penalty], set: {reasoning_effort: none}}`" in result.output
+
+
 def test_fix_the_provider_adapter_cannot_send_is_an_error(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     prepare(workspace, monkeypatch)
     config = Path("shiftlock.yaml").read_text(encoding="utf-8") + FIX

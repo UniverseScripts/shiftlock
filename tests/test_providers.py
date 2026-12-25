@@ -2,6 +2,7 @@ import asyncio
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
 from pydantic import SecretStr
 
 from shiftlock.domain import Outcome
@@ -131,3 +132,11 @@ def test_anthropic_translates_stop_and_top_p_and_names_the_rest() -> None:
     assert recorder.request["extra_body"] == {"temperature": 0, "top_p": 0.9}
     assert unsent_settings("anthropic", case) == ["seed"]
     assert unsent_settings("openai", case) == []
+
+
+@pytest.mark.parametrize("adapter", [OpenAIChat, AnthropicMessages])
+def test_closing_an_adapter_closes_its_connections(adapter: type[OpenAIChat] | type[AnthropicMessages]) -> None:
+    provider = adapter(SecretStr("test"))
+    assert not provider._client.is_closed()
+    asyncio.run(provider.close())
+    assert provider._client.is_closed()

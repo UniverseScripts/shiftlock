@@ -1,12 +1,23 @@
+import asyncio
+import json
+from typing import Any
+
 import pytest
 from pydantic import ValidationError
 
 from shiftlock.config import FixConfig
 from shiftlock.domain import Role, TestCase
-from shiftlock.errors import ConfigError
+from shiftlock.errors import ConfigError, ProviderError
 from shiftlock.estimate import estimate_run, planned_calls
 from shiftlock.fix import apply_fix, apply_fix_to_suite, suggest_fix
-from tests.conftest import FakeProvider, completion, make_config, schema_case
+from tests.conftest import (
+    LOOKUP_TOOL,
+    FakeProvider,
+    completion,
+    make_config,
+    openai_with_fake_api,
+    schema_case,
+)
 from tests.test_runner import run
 
 LUNA_TOOLS_ERROR = (
@@ -22,6 +33,67 @@ LUNA_MAX_TOKENS_ERROR = (
     "Use 'max_completion_tokens' instead."
 )
 CLAUDE_TEMPERATURE_ERROR = "HTTP 400: Error code: 400 - `temperature` is deprecated for this model."
+SOL_TOOLS_ERROR = (
+    "HTTP 400: Error code: 400 - On this model, function tools conflict with the default 'reasoning_effort' in "
+    "Chat Completions. For reasoning across tool turns, check whether /v1/responses supports your model and settings."
+)
+SERVER_ERROR = "HTTP 500: Error code: 500 - The server had an error while processing your request. Sorry about that!"
+
+CAN_STOP_REASONING = ["gpt-5.6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-6-luna", "gpt-6-sol", "gpt-6.1-terra"]
+ALWAYS_REASON = ["gpt-6-astra", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra"]
+DONT_REASON_BY_DEFAULT = ["gpt-5.4-mini", "gpt-5.4-nano"]
+
+
+def refusal(model: str, body: dict[str, Any]) -> str | None:
+    """What the real API answered on 2026-12-25. Like the real one, it reports a single problem per request."""
+    for name in ("max_tokens", "stop", "logit_bias"):
+        if name in body:
+            return f"Unsupported parameter: '{name}' is not supported with this model."
+    effort = body.get("reasoning_effort")
+    if effort == "none" and model in ALWAYS_REASON:
+        return "Unsupported value: 'reasoning_effort' does not support 'none' with this model."
+    if "top_logprobs" in body and not body.get("logprobs"):
+        return "'top_logprobs' is only allowed when 'logprobs' is enabled."
+    if effort == "none" or model in DONT_REASON_BY_DEFAULT:
+        return None
+    if body.get("tools"):
+        return "On this model, function tools conflict with the default 'reasoning_effort' in Chat Completions."
+    if body.get("temperature", 1) != 1:
+        return "Unsupported value: 'temperature' does not support 0 with this model."
+    for name, harmless in {"top_p": 1, "logprobs": False, "presence_penalty": 0, "frequency_penalty": 0}.items():
+        if body.get(name, harmless) != harmless:
+            default = json.dumps({name: harmless})
+            return f"With this reasoning effort, omit the listed fields to keep the model's defaults or use {default}."
+    return None
+
+
+def error_for(model: str, case: TestCase) -> str | None:
+    """The refusal as shiftlock records it, through the real adapter and SDK."""
+    provider = openai_with_fake_api(lambda body: refusal(model, body))
+    try:
+        asyncio.run(provider.complete(case, model, 100))
+    except ProviderError as error:
+        return str(error)
+    return None
+
+
+def old_requests() -> list[TestCase]:
+    """One request for each setting that a newer model refuses, as an app written for gpt-4o sends it."""
+    settings: list[dict[str, object]] = [
+        {"stop": ["END"]},
+        {"logit_bias": {"1734": -1}},
+        {"top_p": 0.8},
+        {"logprobs": True, "top_logprobs": 3},
+        {"presence_penalty": 0.5},
+        {"frequency_penalty": 0.5},
+        {"reasoning_effort": "none"},
+    ]
+    return [
+        logged_case(id="limit", max_tokens=300, max_tokens_field="max_tokens"),
+        logged_case(id="temperature", temperature=0),
+        logged_case(id="tools", tools=[LOOKUP_TOOL]),
+        *(logged_case(id=next(iter(values)), settings=values) for values in settings),
+    ]
 
 
 def logged_case(**fields: object) -> TestCase:
@@ -98,37 +170,130 @@ def test_estimate_counts_the_third_set_of_calls() -> None:
     assert estimate_run(planned_calls([case], [case], 1), make_config(), {}).calls == 3
 
 
+@pytest.mark.parametrize("model", [*CAN_STOP_REASONING, *ALWAYS_REASON, *DONT_REASON_BY_DEFAULT])
+def test_one_suggestion_cures_everything_that_a_setting_can_cure(model: str) -> None:
+    """The first error is enough: the API reports one problem per request, so the others stay hidden."""
+    requests = old_requests()
+    first = error_for(model, requests[0])
+    assert first is not None
+    suggestion = suggest_fix(model, [first], requests)
+    assert suggestion is not None
+    assert suggestion.fix is not None
+    still_refused = {case.id for case in requests if error_for(model, apply_fix(case, suggestion.fix))}
+    assert still_refused == ({"tools"} if model in ALWAYS_REASON else set())
+    assert len(suggestion.lines) == 1 + len(still_refused), "what no setting can cure is said too"
+
+
 @pytest.mark.parametrize(
-    ("model", "error", "expected"),
+    ("model", "error", "sent", "expected"),
     [
-        ("gpt-6-luna", LUNA_TOOLS_ERROR, {"set": {"reasoning_effort": "none"}, "remove": []}),
-        ("gpt-6-luna", LUNA_TEMPERATURE_ERROR, {"set": {"reasoning_effort": "none"}, "remove": []}),
-        ("gpt-6-luna", LUNA_MAX_TOKENS_ERROR, {"set": {}, "remove": ["max_tokens"]}),
-        ("claude-haiku-5-5", CLAUDE_TEMPERATURE_ERROR, {"set": {}, "remove": ["temperature"]}),
+        ("gpt-6-luna", LUNA_TOOLS_ERROR, {"tools": [LOOKUP_TOOL]}, {"set": {"reasoning_effort": "none"}, "remove": []}),
+        ("gpt-6-luna", LUNA_TEMPERATURE_ERROR, {"temperature": 0}, {"set": {"reasoning_effort": "none"}, "remove": []}),
+        (
+            "gpt-6-luna",
+            LUNA_MAX_TOKENS_ERROR,
+            {"max_tokens": 9, "max_tokens_field": "max_tokens"},
+            {"set": {}, "remove": ["max_tokens"]},
+        ),
+        ("gpt-6.2-sol", LUNA_TEMPERATURE_ERROR, {"temperature": 0}, {"set": {}, "remove": ["temperature"]}),
+        ("claude-haiku-5-5", CLAUDE_TEMPERATURE_ERROR, {"temperature": 0}, {"set": {}, "remove": ["temperature"]}),
+        (
+            "claude-sonnet-5-6",
+            CLAUDE_TEMPERATURE_ERROR.replace("temperature", "top_p"),
+            {"settings": {"top_p": 0.8}},
+            {"set": {}, "remove": ["top_p"]},
+        ),
     ],
 )
-def test_known_rejections_get_the_documented_fix(model: str, error: str, expected: dict[str, object]) -> None:
-    suggestion = suggest_fix(model, [error], [logged_case()])
+def test_known_rejections_get_the_documented_fix(
+    model: str, error: str, sent: dict[str, object], expected: dict[str, object]
+) -> None:
+    suggestion = suggest_fix(model, [error], [logged_case(**sent)])
     assert suggestion is not None
+    assert suggestion.fix is not None
     assert suggestion.fix.model_dump() == expected
-    assert "https://" in str(suggestion)
+    [line] = suggestion.lines
+    assert line.startswith("documented fix to try: add `fix: ")
+    assert "https://" in line
 
 
-def test_suggests_everything_the_new_model_will_refuse_at_once() -> None:
-    """The API reports one problem per request, so max_tokens stays hidden behind the temperature error."""
-    logged = logged_case(temperature=0, max_tokens=300, max_tokens_field="max_tokens")
+def test_harmless_values_stay() -> None:
+    """OpenAI's Playground writes all of these into the code that it exports."""
+    exported = {"top_p": 1, "frequency_penalty": 0, "presence_penalty": 0, "logprobs": False}
+    logged = logged_case(temperature=1, max_tokens=256, max_tokens_field="max_tokens", settings=exported)
+    suggestion = suggest_fix("gpt-6.2-sol", [LUNA_MAX_TOKENS_ERROR], [logged])
+    assert suggestion is not None
+    assert suggestion.fix == fix(remove=["max_tokens"])
+
+
+def test_a_reasoning_effort_that_works_stays() -> None:
+    logged = logged_case(temperature=0, settings={"reasoning_effort": "low"})
+    suggestion = suggest_fix("gpt-6.2-sol", [LUNA_TEMPERATURE_ERROR], [logged])
+    assert suggestion is not None
+    assert suggestion.fix == fix(remove=["temperature"])
+
+
+def test_says_when_no_setting_helps() -> None:
+    suggestion = suggest_fix("gpt-6.2-sol", [SOL_TOOLS_ERROR], [logged_case(tools=[LOOKUP_TOOL])])
+    assert suggestion is not None
+    assert suggestion.fix is None
+    [line] = suggestion.lines
+    assert "no setting" in line
+    assert "gpt-6.2-sol" in line
+    assert "function tools" in line
+    assert "Responses API" in line
+    assert "https://" in line
+
+
+def test_a_complete_fix_is_not_suggested_again() -> None:
+    planned = fix(remove=["max_tokens", "temperature"])
+    suggestion = suggest_fix("gpt-6.2-sol", [SOL_TOOLS_ERROR], [logged_case(tools=[LOOKUP_TOOL])], planned)
+    assert suggestion is not None
+    assert suggestion.fix is None
+    planned = fix(set={"reasoning_effort": "none"})
+    assert suggest_fix("gpt-6-luna", [LUNA_TEMPERATURE_ERROR], [logged_case(temperature=0)], planned) is None
+
+
+def test_lunas_fix_does_not_suit_a_model_that_always_reasons() -> None:
+    planned = fix(set={"reasoning_effort": "none"}, remove=["max_tokens"])
+    error = "HTTP 400: Error code: 400 - Unsupported value: 'reasoning_effort' does not support 'none' with this model."
+    logged = logged_case(temperature=0, settings={"reasoning_effort": "none"})
+    suggestion = suggest_fix("gpt-6.2-sol", [error], [logged], planned)
+    assert suggestion is not None
+    assert suggestion.fix == fix(remove=["max_tokens", "reasoning_effort", "temperature"])
+
+
+def test_luna_fails_on_a_penalty_even_with_the_documented_change() -> None:
+    """With reasoning off, it answers HTTP 500, which looks like an outage (8 of 8 calls on 2026-12-25)."""
+    logged = logged_case(temperature=0, settings={"presence_penalty": 0.5, "frequency_penalty": 0})
     suggestion = suggest_fix("gpt-6-luna", [LUNA_TEMPERATURE_ERROR], [logged])
-    assert "`fix: {remove: [max_tokens], set: {reasoning_effort: none}}`" in str(suggestion)
+    assert suggestion is not None
+    assert suggestion.fix == fix(set={"reasoning_effort": "none"}, remove=["presence_penalty"])
+    assert suggestion.lines[0].startswith("fix to try")
+    assert "not documented, seen in our own test: presence_penalty" in suggestion.lines[0]
+
+
+def test_a_penalty_is_told_apart_from_an_outage() -> None:
+    planned = fix(set={"reasoning_effort": "none"})
+    penalty = logged_case(settings={"presence_penalty": 0.5, "reasoning_effort": "none"})
+    suggestion = suggest_fix("gpt-6-luna", [SERVER_ERROR], [penalty], planned)
+    assert suggestion is not None
+    assert suggestion.fix == fix(set={"reasoning_effort": "none"}, remove=["presence_penalty"])
+    assert suggest_fix("gpt-6-luna", [SERVER_ERROR], [logged_case()], planned) is None
 
 
 def test_completes_a_fix_that_is_not_enough() -> None:
     planned = fix(set={"reasoning_effort": "none", "verbosity": "low"}, remove=["stop"])
-    suggestion = suggest_fix("gpt-6-luna", [LUNA_MAX_TOKENS_ERROR], [logged_case()], planned)
+    logged = logged_case(max_tokens=300, max_tokens_field="max_tokens")
+    suggestion = suggest_fix("gpt-6-luna", [LUNA_MAX_TOKENS_ERROR], [logged], planned)
     assert suggestion is not None
+    assert suggestion.fix is not None
     assert suggestion.fix.set == planned.set
     assert suggestion.fix.remove == ["stop", "max_tokens"]
+    assert "change it to `fix: " in suggestion.lines[0]
 
 
 def test_unknown_rejections_get_no_suggestion() -> None:
-    assert suggest_fix("gpt-6-luna", ["HTTP 400: something else"], [logged_case()]) is None
-    assert suggest_fix("some-other-model", [LUNA_TOOLS_ERROR], [logged_case()]) is None
+    logged = logged_case(tools=[LOOKUP_TOOL], temperature=0)
+    assert suggest_fix("gpt-6-luna", ["HTTP 400: something else"], [logged]) is None
+    assert suggest_fix("some-other-model", [LUNA_TOOLS_ERROR], [logged]) is None

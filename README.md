@@ -197,8 +197,24 @@ the change. shiftlock doesn't edit your code.
   format.
 - Removing `max_tokens` sends the same number as `max_completion_tokens`, because shiftlock always
   sends a limit.
-- For the rejections we have reproduced ourselves, `run` suggests the change the provider documents. The
+- `run` suggests the whole change by itself if it knows the refusal, and says so when no setting helps. The
   example above is what `gpt-6-luna` needs for typical `gpt-4o` requests.
+
+It knows what we have tried on the real API. This is what OpenAI's newer models did with old Chat
+Completions requests on 25 December 2026, one short request per setting and model:
+
+| In your request | `gpt-6-luna`, `gpt-6-sol`, `gpt-6.1-terra`, `gpt-5.6-*` | `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.2-*`, `gpt-6.3-astra` |
+|---|---|---|
+| `max_tokens`, `stop`, `logit_bias` | refused | refused |
+| `temperature`, `top_p`, `logprobs` or a penalty that isn't the default | works only with `reasoning_effort: none` | refused |
+| function tools | work only with `reasoning_effort: none` | refused; they need the Responses API |
+
+- `gpt-5.4-mini` and `gpt-5.4-nano` refuse only the first row.
+- With `reasoning_effort: none`, `gpt-6-luna` answers a request with a penalty with HTTP 500. That looks like an
+  outage, but it comes back every time until the penalty is gone.
+- OpenAI documents most of this in its [GPT-6 guide](https://developers.openai.com/api/docs/guides/latest-model/gpt-6-astra).
+- Newer Claude models refuse `temperature` and `top_p` if they aren't the default
+  ([release notes](https://platform.claude.com/docs/en/release-notes/overview)).
 
 ## Verdict rules (v1, strict)
 
