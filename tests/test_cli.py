@@ -238,12 +238,14 @@ def test_run_with_a_fix_that_is_not_enough_suggests_the_rest(workspace: Path, mo
 
 
 def test_fix_the_provider_adapter_cannot_send_is_an_error(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(FakeProvider, "unsent_settings", lambda self, case: sorted(case.settings))
     prepare(workspace, monkeypatch)
-    Path("shiftlock.yaml").write_text(Path("shiftlock.yaml").read_text() + FIX, encoding="utf-8")
+    config = Path("shiftlock.yaml").read_text(encoding="utf-8") + FIX
+    to_anthropic = config.replace("openai\n  model: new-model", "anthropic\n  model: new-model")
+    assert to_anthropic != config
+    Path("shiftlock.yaml").write_text(to_anthropic, encoding="utf-8")
     result = runner.invoke(cli.app, ["run", "--yes"])
     assert isinstance(result.exception, cli.ConfigError)
-    assert "reasoning_effort" in str(result.exception)
+    assert "can't send reasoning_effort to anthropic" in str(result.exception)
 
 
 def test_estimate_refuses_a_fix_that_changes_nothing(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:

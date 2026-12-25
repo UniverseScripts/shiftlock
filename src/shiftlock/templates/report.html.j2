@@ -18,7 +18,8 @@
 </head>
 <body>
 <h1>Can you switch from <code>{{ decision.baseline.model }}</code> to <code>{{ decision.candidate.model }}</code>?</h1>
-{% for section in sections %}{% set verdict = section.verdict %}{% set failures = section.failures %}
+{% if old_answers %}<p class="muted">{{ old_answers }}</p>
+{% endif %}{% for section in sections %}{% set verdict = section.verdict %}{% set failures = section.failures %}
 {% if section.title %}<h2>{{ section.title }}</h2>
 {% endif %}<p><span class="verdict {{ verdict.decision.value }}">{{ verdict.decision.value }}</span></p>
 <ul>{% for reason in verdict.reasons %}<li>{{ reason }}</li>{% endfor %}</ul>
@@ -45,7 +46,7 @@
     <td>{{ failure.case_id }}{% if failure.sample %} #{{ failure.sample }}{% endif %}</td>
     <td>{{ failure.check }}<br><span class="muted">{{ "blocking" if failure.blocking else "advisory" }}</span></td>
     <td>{{ failure.detail }}</td>
-    <td><pre>{{ failure.baseline.text if failure.baseline and failure.baseline.text else "" }}{% if failure.baseline %}{% for call in failure.baseline.tool_calls %}
+    <td>{% if failure.baseline and failure.baseline.outcome.value == "missing" %}<span class="muted">No answer from the old model</span>{% endif %}<pre>{{ failure.baseline.text if failure.baseline and failure.baseline.text else "" }}{% if failure.baseline %}{% for call in failure.baseline.tool_calls %}
 {{ call.name }}({{ call.raw_arguments }}){% endfor %}{% endif %}</pre></td>
     <td><pre>{{ failure.candidate.text if failure.candidate and failure.candidate.text else "" }}{% if failure.candidate %}{% for call in failure.candidate.tool_calls %}
 {{ call.name }}({{ call.raw_arguments }}){% endfor %}{% endif %}</pre></td>

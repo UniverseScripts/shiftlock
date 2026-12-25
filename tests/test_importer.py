@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from shiftlock.errors import SuiteImportError
 from shiftlock.importers.openai_jsonl import import_openai_jsonl
 from tests.conftest import LOOKUP_TOOL, SCHEMA
 
@@ -138,3 +139,88 @@ def test_personal_data_in_settings_is_flagged(tmp_path: Path) -> None:
 def test_the_examples_import_completely(name: str, count: int) -> None:
     result = import_openai_jsonl(Path(__file__).parents[1] / "examples" / f"{name}.jsonl")
     assert len(result.cases) == count
+
+
+ANSWER = {
+    "id": "chatcmpl-1",
+    "object": "chat.completion",
+    "created": 1,
+    "model": "gpt-4o-2024-08-06",
+    "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "Hello Ana"}}],
+    "usage": {"prompt_tokens": 9, "completion_tokens": 3, "total_tokens": 12},
+}
+BODY = {"model": "gpt-4o", "messages": [{"role": "user", "content": "Greet Ana"}], "temperature": 0}
+
+
+@pytest.mark.parametrize("response", [ANSWER, {"status_code": 200, "request_id": "r", "body": ANSWER}])
+def test_a_logged_answer_is_kept_as_the_old_models_answer(tmp_path: Path, response: dict[str, object]) -> None:
+    record = {"custom_id": "greet", "body": BODY, "response": response}
+    case = import_openai_jsonl(write_lines(tmp_path / "log.jsonl", [record])).cases[0]
+    assert case.logged and case.logged.text == "Hello Ana"
+    assert (case.logged.input_tokens, case.logged.output_tokens) == (9, 3)
+    assert case.temperature == 0
+    assert case.expected_text is None  # an old answer, not the only right one
+
+
+def test_a_logged_tool_call_is_not_an_exact_expectation(tmp_path: Path) -> None:
+    call = {"id": "c", "type": "function", "function": {"name": "lookup_order", "arguments": '{"order_id": "A-1"}'}}
+    choice = {"index": 0, "finish_reason": "tool_calls", "message": {"role": "assistant", "tool_calls": [call]}}
+    record = {"body": BODY | {"tools": [LOOKUP_TOOL]}, "response": ANSWER | {"choices": [choice]}}
+    case = import_openai_jsonl(write_lines(tmp_path / "log.jsonl", [record])).cases[0]
+    assert case.logged and case.logged.tool_calls[0].arguments == {"order_id": "A-1"}
+    assert case.expected_tool_calls is None
+
+
+@pytest.mark.parametrize("response", [None, {"status_code": 500, "body": {"error": {"message": "x"}}}, {"choices": []}])
+def test_a_failed_response_in_the_log_is_no_answer(tmp_path: Path, response: object) -> None:
+    result = import_openai_jsonl(write_lines(tmp_path / "log.jsonl", [{"body": BODY, "response": response}]))
+    assert result.cases[0].logged is None and not result.issues
+
+
+def test_personal_data_in_a_logged_answer_is_flagged(tmp_path: Path) -> None:
+    message = {"role": "assistant", "content": "Write to ana@example.com"}
+    response = ANSWER | {"choices": [{"index": 0, "finish_reason": "stop", "message": message}]}
+    result = import_openai_jsonl(write_lines(tmp_path / "log.jsonl", [{"body": BODY, "response": response}]))
+    assert len(result.flagged) == 1
+
+
+def test_the_answers_can_come_from_the_batch_apis_result_file(tmp_path: Path) -> None:
+    requests = write_lines(tmp_path / "in.jsonl", [{"custom_id": "a", "body": BODY}, {"custom_id": "b", "body": BODY}])
+    result = {"id": "batch_req_1", "custom_id": "a", "response": {"status_code": 200, "body": ANSWER}, "error": None}
+    cases = import_openai_jsonl(requests, write_lines(tmp_path / "out.jsonl", [result])).cases
+    assert cases[0].logged and cases[0].logged.text == "Hello Ana"
+    assert cases[1].logged is None
+
+
+@pytest.mark.parametrize("line", ["{broken", "[]", '{"response": {}}'])
+def test_another_file_is_not_taken_for_batch_results(tmp_path: Path, line: str) -> None:
+    requests = write_lines(tmp_path / "in.jsonl", [{"custom_id": "a", "body": BODY}])
+    (tmp_path / "out.jsonl").write_text(line + "\n", encoding="utf-8")
+    with pytest.raises(SuiteImportError, match="line 1"):
+        import_openai_jsonl(requests, tmp_path / "out.jsonl")
+
+
+def test_personal_data_in_the_final_answer_and_in_tool_calls_is_flagged(tmp_path: Path) -> None:
+    question = {"role": "user", "content": "Hi"}
+    call = {"id": "call_12345678901", "type": "function", "function": {"name": "mail", "arguments": '{"to": "a@b.io"}'}}
+    quiet = {"id": "call_12345678901", "type": "function", "function": {"name": "mail", "arguments": "{}"}}
+    records = [
+        {"messages": [question, {"role": "assistant", "content": "Write to ana@example.com"}]},
+        {"messages": [question, {"role": "assistant", "tool_calls": [call]}, question]},
+        {"messages": [question, {"role": "assistant", "tool_calls": [quiet]}, question]},
+    ]
+    result = import_openai_jsonl(write_lines(tmp_path / "log.jsonl", records))
+    assert [case.has_personal_data for case in result.cases] == [True, True, False]
+
+
+def test_token_counts_next_to_each_other_are_no_phone_number(tmp_path: Path) -> None:
+    usage = {"prompt_tokens": 12000, "completion_tokens": 3500, "total_tokens": 15500}
+    record = {"custom_id": "a", "body": {**BODY, "max_tokens": 4096, "seed": 1}, "response": {**ANSWER, "usage": usage}}
+    assert not import_openai_jsonl(write_lines(tmp_path / "log.jsonl", [record])).cases[0].has_personal_data
+
+
+def test_a_phone_number_split_over_a_line_is_still_found(tmp_path: Path) -> None:
+    question = {"role": "user", "content": "Call me:\n+84 90 123\n4567"}
+    assert (
+        import_openai_jsonl(write_lines(tmp_path / "log.jsonl", [{"messages": [question]}])).cases[0].has_personal_data
+    )

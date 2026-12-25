@@ -4,7 +4,7 @@ from datetime import date
 from typing import Any
 
 from shiftlock.compare import Plan
-from shiftlock.report import TITLE_AS_SENT, title_with_fix
+from shiftlock.report import TITLE_AS_SENT, old_answers, title_with_fix
 from shiftlock.retirements import load_retirements
 from shiftlock.scan import Found, Scan, Status
 from shiftlock.security import API_KEY_VARIABLES
@@ -61,8 +61,10 @@ def estimate_summary(plan: Plan) -> str:
     cost = "unknown (no price data for {})".format(", ".join(estimate.unpriced_models))
     if estimate.max_cost_usd is not None:
         cost = f"${estimate.max_cost_usd:.4f}"
+    count, model = plan.saved_answers, plan.config.baseline.model
+    saved = f"{count} answer(s) from {model} are saved already and cost nothing\n" if count else ""
     return (
-        f"{len(plan.cases)} case(s), {estimate.calls} call(s)\n"
+        f"{len(plan.cases)} case(s), {estimate.calls} call(s)\n{saved}"
         f"~{estimate.input_tokens:,} input tokens, up to {estimate.max_output_tokens:,} output tokens\n"
         f"Worst-case cost: {cost}"
     )
@@ -78,6 +80,8 @@ def decision_summary(decision: dict[str, Any], heading: str = "Verdict") -> str:
     lines = []
     for title, verdict in verdicts:
         lines += [f"{title}: {verdict['decision'].upper()}", *(f"  - {reason}" for reason in verdict["reasons"])]
+    if where := old_answers(decision):
+        lines.append(where)
     if decision["cost_cap_reached"]:
         lines.append("Stopped early: the cost limit was reached, so not every request was tested.")
     if decision.get("spent_usd") is not None:

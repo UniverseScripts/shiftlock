@@ -81,6 +81,13 @@ def write_private_file(path: Path, content: str) -> None:
     path.chmod(0o600)
 
 
+def append_private_line(path: Path, line: str) -> None:
+    make_private_directory(path.parent)
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(descriptor, "a", encoding="utf-8", newline="\n") as file:
+        file.write(line + "\n")
+
+
 def ensure_workspace(root: Path = WORKSPACE) -> Path:
     make_private_directory(root)
     ignore_file = root / ".gitignore"

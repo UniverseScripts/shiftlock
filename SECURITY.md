@@ -17,10 +17,10 @@ on this repository. Do not open a public issue.
   model names, file names, case names, verdicts, costs and the provider's error messages. shiftlock
   doesn't hand over your prompts or the models' answers. They stay in the report on your computer,
   which an assistant that may read your project's files can also open.
-- **Local files** under `.shiftlock/` (suites, raw results, reports) contain your prompts. They
-  are created owner-only (`0700`/`0600` on POSIX systems), and the directory carries its own
-  `.gitignore` so they are not committed by accident. On Windows, rely on your user profile's
-  permissions.
+- **Local files** under `.shiftlock/` (suites, saved answers, raw results, reports) contain your
+  prompts and the models' answers. They are created owner-only (`0700`/`0600` on POSIX systems),
+  and the directory carries its own `.gitignore` so they are not committed by accident. On Windows,
+  rely on your user profile's permissions.
 - **Import** flags cases that look like they contain emails or phone numbers and asks before
   keeping them. This is a simple pattern check, not a guarantee; review your data before
   importing it.

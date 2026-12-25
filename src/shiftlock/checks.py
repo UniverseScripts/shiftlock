@@ -7,14 +7,18 @@ from jsonschema import Draft202012Validator
 from shiftlock.config import CheckConfig
 from shiftlock.domain import CaseResult, CheckResult, Outcome, Role, TestCase
 
-UNSCORED_OUTCOMES = {Outcome.ERROR, Outcome.TRUNCATED}
+UNSCORED_OUTCOMES = {Outcome.ERROR, Outcome.TRUNCATED, Outcome.MISSING}
 
 Check = tuple[str, bool, bool, str]
 
 
 def evaluate_all(cases: list[TestCase], results: list[CaseResult], checks: list[CheckConfig]) -> list[CheckResult]:
     cases_by_id = {case.id: case for case in cases}
-    baseline_results = {(result.case_id, result.sample): result for result in results if result.role is Role.BASELINE}
+    baseline_results = {
+        (result.case_id, result.sample): result
+        for result in results
+        if result.role is Role.BASELINE and result.completion.outcome is not Outcome.MISSING
+    }
     scored: list[CheckResult] = []
     for result in results:
         if result.completion.outcome in UNSCORED_OUTCOMES:

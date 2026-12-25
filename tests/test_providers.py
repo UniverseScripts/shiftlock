@@ -5,6 +5,7 @@ from typing import Any
 from pydantic import SecretStr
 
 from shiftlock.domain import Outcome
+from shiftlock.providers import unsent_settings
 from shiftlock.providers.anthropic_messages import AnthropicMessages, translate_messages, translate_tool_choice
 from shiftlock.providers.openai_chat import OpenAIChat
 from tests.conftest import LOOKUP_TOOL, SCHEMA, openai_with_fake_api, schema_case, tool_case
@@ -128,4 +129,5 @@ def test_anthropic_translates_stop_and_top_p_and_names_the_rest() -> None:
     asyncio.run(adapter.complete(case, "claude-x", 256))
     assert recorder.request["stop_sequences"] == ["END"]
     assert recorder.request["extra_body"] == {"temperature": 0, "top_p": 0.9}
-    assert adapter.unsent_settings(case) == ["seed"]
+    assert unsent_settings("anthropic", case) == ["seed"]
+    assert unsent_settings("openai", case) == []

@@ -4,7 +4,7 @@ from pydantic import ValidationError
 from shiftlock.config import FixConfig
 from shiftlock.domain import Role, TestCase
 from shiftlock.errors import ConfigError
-from shiftlock.estimate import estimate_run
+from shiftlock.estimate import estimate_run, planned_calls
 from shiftlock.fix import apply_fix, apply_fix_to_suite, suggest_fix
 from tests.conftest import FakeProvider, completion, make_config, schema_case
 from tests.test_runner import run
@@ -93,8 +93,9 @@ def test_only_the_candidate_is_retested_with_the_fix() -> None:
 
 
 def test_estimate_counts_the_third_set_of_calls() -> None:
-    assert estimate_run([logged_case()], make_config(), {}).calls == 2
-    assert estimate_run([logged_case()], make_config(fix={"set": {"seed": 1}}), {}).calls == 3
+    case = logged_case()
+    assert estimate_run(planned_calls([case], [], 1), make_config(), {}).calls == 2
+    assert estimate_run(planned_calls([case], [case], 1), make_config(), {}).calls == 3
 
 
 @pytest.mark.parametrize(
