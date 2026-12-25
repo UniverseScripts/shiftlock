@@ -282,7 +282,7 @@ def test_the_retest_with_a_fix_uses_the_saved_answers_too(models: Models) -> Non
     Path("shiftlock.yaml").write_text(CONFIG + "fix: {set: {seed: 1}}\n", encoding="utf-8")
     result = invoke("run", "--yes")
     assert models.asked() == ["new-model"] * 8
-    assert result.output.count("4 blocking check(s) passed on the baseline but failed on the candidate") == 2
+    assert result.output.count("4 blocking check(s) failed more often on the candidate than on the baseline") == 2
 
 
 def test_the_old_providers_key_is_not_needed_for_saved_answers(models: Models, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -382,5 +382,7 @@ def test_a_passing_error_is_not_kept_as_an_answer(models: Models) -> None:
 def test_the_real_replies_of_both_providers_are_understood(models: Models, reply: str, gone: bool) -> None:
     models.old = refusal(f"HTTP 404: {reply}", 404)
     result = invoke("run", "--yes")
-    assert ("of calls failed" in result.output) is not gone, "a mistyped name is an error, a shutdown isn't"
+    assert ("of calls to the baseline failed" in result.output) is not gone, (
+        "a mistyped name is an error, a shutdown isn't"
+    )
     assert result.exit_code == (ExitCode.CONDITIONAL if gone else ExitCode.INCONCLUSIVE)

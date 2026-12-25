@@ -196,15 +196,21 @@ It calls no model and sends nothing. The values that it prints come from your da
 |---|---|---|
 | `answered` | Always, except for JSON answers: no refusal and no empty answer | Blocking |
 | `json_valid`, `schema_match` | The request had a JSON schema or JSON mode | Blocking |
+| `json_valid` | Only the prompt asks for JSON, and the old model answered with it | Advisory |
 | `tool_calls_valid` | The request offered tools; arguments must match the tool's schema | Blocking |
 | `tool_call_match` | The case has an expected tool call | Blocking |
 | `same_tools_as_baseline` | The request offered tools, with no expected call | Advisory |
+| `same_values_as_baseline` | The answer is JSON or a tool call | Advisory |
 | `same_label_as_baseline` | The old model answered with at most 3 words, such as "Positive" | Advisory |
 | `contains`, `not_contains`, `regex`, `max_latency_ms`, `max_cost_usd` | You add them in `shiftlock.yaml` | Advisory unless `blocking: true` |
 
-**Longer texts are not compared.** Whether a reply still sounds right is your call, so shiftlock doesn't guess. The
-verdict says how many answers this concerns, and the report shows the old and the new text side by side. If something
-must or must not be in them, add a rule:
+**Every value counts.** The three `same_…` checks compare each new answer with all answers that the old model gave to the
+same request, and find every value that is new. "Positive" and "positive" are two values, because code that compares the
+word breaks. The report shows the old and the new one. Which of them is right, shiftlock can't say.
+
+**Longer texts are not compared,** also inside JSON. Whether a reply still sounds right is your call, so shiftlock doesn't
+guess. The verdict says how many answers this concerns, and the report shows the old and the new text side by side. If
+something must or must not be in them, add a rule:
 
 ```yaml
 checks:
@@ -253,18 +259,21 @@ Completions requests on 25 December 2026, one short request per setting and mode
 
 ## Verdict rules (v1, strict)
 
-1. **no-go:** any blocking check that passed on the baseline fails on the candidate. One case is
-   enough, and so is one failed try when `samples_per_case` is above 1 (new configs use 3).
-   - A request that the candidate rejects and an answer that it cuts off at the token limit count as failed too.
+1. **no-go:** a blocking check fails more often on the candidate than on the baseline. One case is enough, and with
+   several tries per case (`samples_per_case`, 3 in new configs) one failed try more than the old model had.
+   - A request that the candidate rejects and an answer that it cuts off at your token limit count as failed too.
    - If the old model is gone and left no answer, a failed blocking check counts on its own.
 2. **inconclusive:**
    - fewer than `min_cases` usable cases (default 20). A case is usable if both models answered it;
-   - or more than `max_error_rate` of calls failed (default 10%);
-   - or nothing was compared, because no request has a format, tools or a rule and no answer is a label.
-3. **conditional:** an advisory check regressed, cost or median latency rose by more than 20%, or a
-   request has no answer from one of the two models, for example because every try ended in a server error.
+   - or more than `max_error_rate` of the calls to one of the two models failed (default 10%);
+   - or nothing was compared, because no request has a format, tools or a rule and no answer is JSON or a label.
+3. **conditional:** none of these, but something for you to look at:
+   - a value, a label or a tool call is new, or another advisory check fails more often;
+   - cost or median latency rose by more than 20%;
+   - a request has no answer from one of the two models, for example because every try ended in a server error;
+   - a request sets no token limit, and its answer hit the one that shiftlock uses (`max_tokens` in `shiftlock.yaml`).
 4. **go:** none of the above. Every request was compared, except those that the old model rejected or cut off
-   too: there is nothing to lose, so they are only listed.
+   too: there is nothing to lose, so they are only listed. Longer texts are for you to read, and the verdict counts them.
 
 Exit codes:
 - `0` go

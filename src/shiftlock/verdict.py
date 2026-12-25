@@ -4,7 +4,7 @@ from collections import defaultdict
 from collections.abc import Callable
 from statistics import median
 
-from shiftlock.checks import SILENT_ON_CONTENT, WHOLE_ANSWERS, kind_of
+from shiftlock.checks import SILENT_ON_CONTENT, WHOLE_ANSWERS, hit_our_limit, kind_of
 from shiftlock.config import Thresholds
 from shiftlock.domain import (
     REJECTED_REQUEST_CODES,
@@ -20,6 +20,7 @@ from shiftlock.domain import (
 )
 
 MAX_NAMED_FAILURES = 3
+ANOTHER_ANSWER = {"same_label_as_baseline", "same_tools_as_baseline", "same_values_as_baseline"}
 Measure = Callable[[list[CaseResult]], float | None]
 
 
@@ -34,11 +35,16 @@ def decide(
     results_by_case: dict[str, list[CaseResult]] = defaultdict(list)
     for result in results:
         results_by_case[result.case_id].append(result)
-    old, new = answers_by_case(results, Role.BASELINE), answers_by_case(results, Role.CANDIDATE)
+    by_id = {case.id: case for case in cases}
+    evidence = [result for result in results if not hit_our_limit(by_id[result.case_id], result.completion)]
+    old, new = answers_by_case(evidence, Role.BASELINE), answers_by_case(evidence, Role.CANDIDATE)
     names = [case.id for case in cases]
     never_worked = {name for name in names if not any(map(is_reply, old[name])) and any(map(is_rejection, old[name]))}
     unanswered = {name for name in names if not any(map(is_reply, old[name]))} - never_worked
     rejected = {name for name in names if any(map(is_rejection, new[name]))} - never_worked
+    cut_off_by_us = {
+        result.case_id for result in results if hit_our_limit(by_id[result.case_id], result.completion)
+    } - (never_worked | rejected)
     untested = {name for name in names if not any(map(is_reply, new[name]))} - never_worked - rejected
     usable = {
         name
@@ -48,11 +54,11 @@ def decide(
     }
 
     outcomes: dict[tuple[str, str, Role], list[bool]] = defaultdict(list)
-    blocking: dict[str, bool] = {}
+    blocking: dict[tuple[str, str], bool] = {}
     for check in check_results:
         if check.case_id in usable:
-            outcomes[(check.case_id, check.check, check.role)].append(check.passed)
-            blocking[check.check] = check.blocking
+            outcomes[check.case_id, check.check, check.role].append(check.passed)
+            blocking[check.case_id, check.check] = check.blocking
 
     compared = any(kind_of(check) not in SILENT_ON_CONTENT for check in check_results if check.case_id in usable)
 
@@ -63,13 +69,16 @@ def decide(
     for case_id, check_name, role in sorted(outcomes):
         if role is not Role.CANDIDATE:
             continue
-        baseline_passed = all(outcomes.get((case_id, check_name, Role.BASELINE), [True]))
-        if baseline_passed and not all(outcomes[(case_id, check_name, role)]):
-            (regressions if blocking[check_name] else advisory_regressions).append(f"{case_id}: {check_name}")
-            if blocking[check_name]:
-                tries = outcomes[(case_id, check_name, role)]
-                failed = f"failed {tries.count(False)} of {len(tries)} tries " if len(tries) > 1 else ""
-                (failed_alone if case_id in unanswered else failed_checks).append(f"{case_id} {failed}({check_name})")
+        tries = outcomes[case_id, check_name, role]
+        old_tries = outcomes.get((case_id, check_name, Role.BASELINE), [True])
+        if share_passed(tries) >= share_passed(old_tries):
+            continue
+        if blocking[case_id, check_name]:
+            regressions.append(f"{case_id}: {check_name}")
+            failure = f"{case_id} {describe_tries(tries, old_tries)}({check_name})"
+            (failed_alone if case_id in unanswered else failed_checks).append(failure)
+        else:
+            advisory_regressions.append(f"{case_id}: {check_name}")
 
     # Cost and time compare the same number of calls on both sides.
     comparable = [
@@ -78,9 +87,7 @@ def decide(
         if len(in_case) == 2 * samples_per_case and all(one.completion.outcome in WHOLE_ANSWERS for one in in_case)
         for result in in_case
     ]
-    error_rate = (
-        sum(result.completion.outcome is Outcome.ERROR for result in results) / len(results) if results else 1.0
-    )
+    error_rate, worst = max((error_rate_of(results, role), role) for role in (Role.BASELINE, Role.CANDIDATE))
     cost_change = relative_change(comparable, total_cost)
     latency_change = relative_change(comparable, median_latency)
 
@@ -96,7 +103,7 @@ def decide(
         reasons.append(f"candidate rejected {len(rejected)} of {len(cases)} request(s){accepted}, e.g. {example}")
     if failed_checks:
         reasons.append(
-            f"{len(failed_checks)} blocking check(s) passed on the baseline but failed on the candidate: "
+            f"{len(failed_checks)} blocking check(s) failed more often on the candidate than on the baseline: "
             + name_some(failed_checks)
         )
     if failed_alone:
@@ -104,29 +111,42 @@ def decide(
             f"{len(failed_alone)} blocking check(s) failed on the candidate, with no old answer to compare: "
             + name_some(failed_alone)
         )
-    if untested:
-        errors = (answer.error for name in sorted(untested) for answer in new[name] if answer.error)
+    if cut_off_by_us:
+        reasons.append(
+            f"{len(cut_off_by_us)} of {len(cases)} request(s) set no token limit and hit the one that shiftlock uses "
+            f"({name_some(sorted(cut_off_by_us))}). Raise `max_tokens` in shiftlock.yaml to compare them"
+        )
+    if lost := sorted(untested - cut_off_by_us):
+        errors = (answer.error for name in lost for answer in new[name] if answer.error)
         example = f", e.g. {error}" if (error := next(errors, None)) else ""
         reasons.append(
-            f"{len(untested)} of {len(cases)} request(s) got no answer from the candidate "
-            f"({name_some(sorted(untested))}){example}"
+            f"{len(lost)} of {len(cases)} request(s) got no answer from the candidate ({name_some(lost)}){example}"
         )
-    if unanswered:
+    if alone := unanswered - cut_off_by_us:
         reasons.append(
-            f"{len(unanswered)} of {len(cases)} request(s) have no answer from the old model, so only the format and "
+            f"{len(alone)} of {len(cases)} request(s) have no answer from the old model, so only the format and "
             "your own rules were checked for them"
         )
     if len(usable) < thresholds.min_cases:
         reasons.append(f"only {len(usable)} usable case(s); at least {thresholds.min_cases} are needed")
     if usable and not compared:
         reasons.append(
-            "nothing was compared: no request has a format, tools or a rule of yours, and no answer is a label"
+            "nothing was compared: no request has a format, tools or a rule of yours, and no answer is JSON or a label"
         )
     if error_rate > thresholds.max_error_rate:
-        example = next(result.completion.error for result in results if result.completion.error)
-        reasons.append(f"{error_rate:.0%} of calls failed (limit {thresholds.max_error_rate:.0%}), e.g. {example}")
-    if advisory_regressions:
-        reasons.append(f"{len(advisory_regressions)} advisory check(s) regressed: {name_some(advisory_regressions)}")
+        lost_call = next(one for one in results if one.role is worst and is_passing_error(one.completion))
+        reasons.append(
+            f"{error_rate:.0%} of calls to the {worst.value} failed (limit {thresholds.max_error_rate:.0%}), "
+            f"e.g. {lost_call.completion.error}"
+        )
+    another_answer = [failure for failure in advisory_regressions if failure.rpartition(": ")[2] in ANOTHER_ANSWER]
+    if changed := sorted({failure.rpartition(": ")[0] for failure in another_answer}):
+        reasons.append(
+            f"{len(changed)} of {len(cases)} request(s) got another value, label or tool call: {name_some(changed)}. "
+            "The report shows the old and the new ones"
+        )
+    if others := [failure for failure in advisory_regressions if failure not in another_answer]:
+        reasons.append(f"{len(others)} advisory check(s) regressed: {name_some(others)}")
     if cost_change is not None and cost_change > thresholds.max_cost_increase:
         reasons.append(f"cost up {cost_change:.0%} (limit {thresholds.max_cost_increase:.0%})")
     if latency_change is not None and latency_change > thresholds.max_latency_increase:
@@ -144,6 +164,13 @@ def decide(
         known = [name for name, change in changes.items() if change is not None]
         within = f", and {' and '.join(known)} {'are' if len(known) > 1 else 'is'} within limits" if known else ""
         reasons.append(f"no regressions{within}")
+    asked = [result for result in results if result.role is Role.CANDIDATE]
+    failed_calls = [
+        result for result in asked if is_passing_error(result.completion) and result.case_id not in untested
+    ]
+    if failed_calls and error_rate <= thresholds.max_error_rate:
+        error = failed_calls[0].completion.error
+        reasons.append(f"{len(failed_calls)} of {len(asked)} calls to the candidate failed, e.g. {error}")
     if nothing_to_lose := sorted(set(names) - usable - rejected - untested):
         reasons.append(
             f"not compared: {len(nothing_to_lose)} of {len(cases)} request(s) that the old model rejected or cut off "
@@ -183,6 +210,28 @@ def is_reply(answer: Completion) -> bool:
     return answer.outcome in WHOLE_ANSWERS or answer.outcome is Outcome.TRUNCATED
 
 
+def is_passing_error(answer: Completion) -> bool:
+    """A server error, a rate limit or a lost connection: the same call may work a minute later."""
+    return answer.outcome is Outcome.ERROR and not is_rejection(answer)
+
+
+def error_rate_of(results: list[CaseResult], role: Role) -> float:
+    answers = [result.completion for result in results if result.role is role]
+    return sum(map(is_passing_error, answers)) / len(answers) if answers else 0.0
+
+
+def share_passed(tries: list[bool]) -> float:
+    return sum(tries) / len(tries)
+
+
+def describe_tries(new: list[bool], old: list[bool]) -> str:
+    """Such as "failed 3 of 3 tries, the old model 1 of 3 ", or nothing if there was one try and the old one passed."""
+    if len(new) == 1 and all(old):
+        return ""
+    before = "" if all(old) else f", the old model {old.count(False)} of {len(old)}"
+    return f"failed {new.count(False)} of {len(new)} tries{before} "
+
+
 def is_rejection(answer: Completion) -> bool:
     """The API calls the request invalid, e.g. because of a removed parameter. It will do so every time."""
     return answer.status_code in REJECTED_REQUEST_CODES
@@ -217,10 +266,11 @@ def candidate_errors(results: list[CaseResult]) -> list[str]:
     return [result.completion.error for result in results if result.role is Role.CANDIDATE and result.completion.error]
 
 
-def cut_off_by_candidate(results: list[CaseResult]) -> set[str]:
-    """The requests whose new answer hit the token limit, although the old one never did."""
+def cut_off_by_candidate(cases: list[TestCase], results: list[CaseResult]) -> set[str]:
+    """The requests whose new answer hit the app's token limit, although the old one never did."""
+    without_limit = {case.id for case in cases if case.max_tokens is None}
     cut_off: dict[Role, set[str]] = defaultdict(set)
     for result in results:
         if result.completion.outcome is Outcome.TRUNCATED:
             cut_off[result.role].add(result.case_id)
-    return cut_off[Role.CANDIDATE] - cut_off[Role.BASELINE]
+    return cut_off[Role.CANDIDATE] - cut_off[Role.BASELINE] - without_limit

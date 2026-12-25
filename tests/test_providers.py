@@ -95,7 +95,8 @@ def test_openai_replays_request_and_detects_truncation() -> None:
     )
     recorder = Recorder(response)
     adapter._client = SimpleNamespace(chat=SimpleNamespace(completions=recorder))  # type: ignore[assignment]
-    completion = asyncio.run(adapter.complete(schema_case(), "gpt-x", 128))
+    case = schema_case().model_copy(update={"max_tokens": None})
+    completion = asyncio.run(adapter.complete(case, "gpt-x", 128))
     assert recorder.request["response_format"]["type"] == "json_schema"
     assert recorder.request["max_completion_tokens"] == 128
     assert completion.outcome is Outcome.TRUNCATED

@@ -1,5 +1,7 @@
 """Answers without a format: a program can't judge the wording, but it must not call that a go."""
 
+import html
+import json
 from collections.abc import Callable
 from pathlib import Path
 
@@ -72,7 +74,7 @@ def test_a_request_that_the_old_model_refused_too_is_no_regression(run: Run) -> 
 def test_a_changed_label_is_named_but_not_quoted(run: Run) -> None:
     result = run([text("a"), text("b")], "Positive", {"a": "Positive", "b": "positive"})
     assert result.exit_code == ExitCode.CONDITIONAL, result.output
-    assert "1 advisory check(s) regressed: b: same_label_as_baseline" in result.output
+    assert "1 of 2 request(s) got another value, label or tool call: b. The report shows" in result.output
     assert "ositive" not in result.output  # assistants see this text, and they don't get the models' answers
     assert "Positive" in report() and "positive" in report()
 
@@ -84,6 +86,60 @@ def test_a_label_that_the_old_model_gave_as_well_is_fine(run: Run) -> None:
         {"a": ["Negative", "Negative"], "b": "Mixed"},
     )
     assert result.exit_code == ExitCode.GO, result.output
+
+
+def test_a_changed_value_in_json_is_named_but_not_quoted(run: Run) -> None:
+    cases = [request("a"), text("b"), text("c", tools=[LOOKUP_TOOL])]
+    old = {
+        "a": '{"intent": "refund"}',
+        "b": '{"total": 480}',
+        "c": completion(tool_calls=[tool_call("lookup_order", order_id="A7")]),
+    }
+    new = {
+        "a": '{"intent": "other"}',
+        "b": '{"total": 576}',
+        "c": completion(tool_calls=[tool_call("lookup_order", order_id="B8")]),
+    }
+    result = run(cases, old, new)
+    assert result.exit_code == ExitCode.CONDITIONAL, result.output
+    assert "3 of 3 request(s) got another value, label or tool call: a, b, c." in result.output
+    assert "not compared" not in result.output
+    page = html.unescape(report())
+    for change in ('intent: "refund" -> "other"', "total: 480 -> 576", 'lookup_order.order_id: "A7" -> "B8"'):
+        assert change in page and change not in result.output
+    assert run(cases, old, old).exit_code == ExitCode.GO
+
+
+@pytest.mark.parametrize(("why", "unread"), [(LETTER, False), ("Ana gets her money back, so write to her.", True)])
+def test_longer_texts_inside_json_are_left_to_the_reader(run: Run, why: str, unread: bool) -> None:
+    old, new = (json.dumps({"intent": "refund", "why": text}) for text in (LETTER, why))
+    result = run([text("a"), text("b")], old, new)
+    assert result.exit_code == ExitCode.GO, result.output
+    assert ("not compared: the wording of 2 of 2 answer(s)" in result.output) is unread
+    assert (why in html.unescape(report())) is unread
+    ruled = run([text("a"), text("b")], old, new, 'checks: [{kind: contains, value: "refund"}]\n')
+    assert "not compared" not in ruled.output
+
+
+def test_an_advisory_rule_of_the_user_is_named_apart(run: Run) -> None:
+    rule = 'checks: [{kind: contains, value: "Ana"}]\n'
+    result = run(
+        [text("a"), text("b")], {"a": LETTER, "b": "Yes"}, {"a": "Here is your refund, dear.", "b": "No"}, rule
+    )
+    assert result.exit_code == ExitCode.CONDITIONAL, result.output
+    assert "1 advisory check(s) regressed: a: contains:Ana\n" in result.output
+    assert "1 of 2 request(s) got another value, label or tool call: b." in result.output
+
+
+def test_shiftlocks_own_token_limit_is_no_advice_for_the_app(run: Run) -> None:
+    cut_off = completion("Dear", outcome=Outcome.TRUNCATED)
+    result = run([text("a", max_tokens=None), text("b", max_tokens=None)], LETTER, {"a": LETTER, "b": cut_off})
+    assert result.exit_code == ExitCode.INCONCLUSIVE, result.output
+    assert "1 of 2 request(s) set no token limit and hit the one that shiftlock uses (b)" in result.output
+    assert "fix to try" not in result.output
+    limited = run([text("a"), text("b", max_tokens=5)], LETTER, {"a": LETTER, "b": cut_off})
+    assert limited.exit_code == ExitCode.NO_GO and "set no token limit" not in limited.output
+    assert "fix to try" in limited.output
 
 
 def test_text_that_nobody_compared_is_named_and_shown(run: Run) -> None:
