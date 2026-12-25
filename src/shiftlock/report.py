@@ -118,26 +118,23 @@ def candidate_failures(
     results: list[CaseResult], check_results: list[CheckResult], verdict: Verdict, role: Role
 ) -> list[dict[str, Any]]:
     outputs = {(result.case_id, result.sample, result.role): result.completion for result in results}
-    rejections = {
-        result.case_id: result
-        for result in reversed(results)
-        if result.role is role
-        and result.completion.error
-        and f"{result.case_id}: request_rejected" in verdict.regressions
+    without_answer = {
+        result.case_id: result for result in reversed(results) if result.role is role and result.completion.error
     }
-    rejected = [
+    rejected = {case_id for case_id in without_answer if f"{case_id}: request_rejected" in verdict.regressions}
+    unanswered = [
         {
             "case_id": case_id,
             "sample": result.sample,
-            "check": "request_rejected",
-            "blocking": True,
+            "check": "request_rejected" if case_id in rejected else "no_answer",
+            "blocking": case_id in rejected,
             "detail": result.completion.error,
             "baseline": outputs.get((case_id, result.sample, Role.BASELINE)),
             "candidate": result.completion,
         }
-        for case_id, result in sorted(rejections.items())
+        for case_id, result in sorted(without_answer.items(), key=lambda item: (item[0] not in rejected, item[0]))
     ]
-    return rejected + [
+    return unanswered + [
         {
             "case_id": check.case_id,
             "sample": check.sample,

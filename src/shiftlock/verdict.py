@@ -118,15 +118,13 @@ def decide(
             f"({name_some(sorted(cut_off_by_us))}). Raise `max_tokens` in shiftlock.yaml to compare them"
         )
     if lost := sorted(untested - cut_off_by_us):
-        errors = (answer.error for name in lost for answer in new[name] if answer.error)
-        example = f", e.g. {error}" if (error := next(errors, None)) else ""
         reasons.append(
-            f"{len(lost)} of {len(cases)} request(s) got no answer from the candidate ({name_some(lost)}){example}"
+            f"{len(lost)} of {len(cases)} request(s) got no answer from the candidate {name_lost(lost, new)}"
         )
-    if alone := unanswered - cut_off_by_us:
+    if alone := sorted(unanswered - cut_off_by_us):
         reasons.append(
-            f"{len(alone)} of {len(cases)} request(s) have no answer from the old model, so only the format and "
-            "your own rules were checked for them"
+            f"{len(alone)} of {len(cases)} request(s) have no answer from the old model {name_lost(alone, old)}. "
+            "Only the format and your own rules were checked for them"
         )
     if len(usable) < thresholds.min_cases:
         reasons.append(f"only {len(usable)} usable case(s); at least {thresholds.min_cases} are needed")
@@ -220,6 +218,12 @@ def is_passing_error(answer: Completion) -> bool:
 def error_rate_of(results: list[CaseResult], role: Role) -> float:
     answers = [result.completion for result in results if result.role is role]
     return sum(map(is_passing_error, answers)) / len(answers) if answers else 0.0
+
+
+def name_lost(names: list[str], answers: dict[str, list[Completion]]) -> str:
+    """The requests without an answer, and the first reason that is known."""
+    errors = (answer.error for name in names for answer in answers[name] if answer.error)
+    return f"({name_some(names)})" + (f", e.g. {error}" if (error := next(errors, None)) else "")
 
 
 def share_passed(tries: list[bool]) -> float:

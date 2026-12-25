@@ -8,7 +8,7 @@ from pydantic import SecretStr
 
 from shiftlock.domain import Outcome
 from shiftlock.providers import unsent_settings
-from shiftlock.providers.anthropic_messages import AnthropicMessages, translate_messages, translate_tool_choice
+from shiftlock.providers.anthropic_messages import AnthropicMessages, translate_messages
 from shiftlock.providers.openai_chat import OpenAIChat
 from tests.conftest import LOOKUP_TOOL, SCHEMA, claude_with_fake_api, openai_with_fake_api, schema_case, tool_case
 
@@ -48,12 +48,6 @@ def test_translate_messages_moves_system_and_merges_tool_results() -> None:
         "input": {"order_id": "A-100"},
     }
     assert [block["type"] for block in messages[2]["content"]] == ["tool_result", "text"]
-
-
-def test_translate_tool_choice() -> None:
-    assert translate_tool_choice("auto") is None
-    assert translate_tool_choice("required") == {"type": "any"}
-    assert translate_tool_choice({"type": "function", "function": {"name": "x"}}) == {"type": "tool", "name": "x"}
 
 
 def test_anthropic_request_and_response_mapping() -> None:

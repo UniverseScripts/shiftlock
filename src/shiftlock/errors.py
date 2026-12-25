@@ -30,6 +30,10 @@ class MissingKeyError(ShiftlockError):
     exit_code = ExitCode.AUTH_ERROR
 
 
+class UntranslatableError(ShiftlockError):
+    """A provider has no equivalent for a part of the request."""
+
+
 class ProviderError(ShiftlockError):
     exit_code = ExitCode.PROVIDER_ERROR
 

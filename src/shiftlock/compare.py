@@ -12,7 +12,7 @@ from shiftlock.errors import ConfigError
 from shiftlock.estimate import UNKNOWN_COST, Call, Estimate, estimate_run, planned_calls
 from shiftlock.fix import apply_fix_to_suite, suggest_fix
 from shiftlock.pricing import PriceTable, find_price, load_prices
-from shiftlock.providers import create_provider, unsent_settings
+from shiftlock.providers import create_provider, unsendable, unsent_settings
 from shiftlock.report import new_run_id, write_answers, write_run
 from shiftlock.retirements import has_ended
 from shiftlock.runner import Progress, RunOutcome, case_result, run_suite
@@ -20,6 +20,7 @@ from shiftlock.suite import load_suite, untested_settings
 from shiftlock.verdict import candidate_errors, cut_off_by_candidate, decide, name_some
 
 NO_ANSWER = Completion(api="none", latency_ms=0, outcome=Outcome.MISSING)
+NOT_SENT = "not sent: "
 
 
 @dataclass(frozen=True)
@@ -29,12 +30,23 @@ class Plan:
     fixed_cases: list[TestCase]
     prices: PriceTable
     calls: list[Call]
-    known: list[CaseResult]  # the old model's answers that need no call
+    known: list[CaseResult]  # what needs no call: saved and logged answers, and those that nobody can give
     estimate: Estimate
+    old_is_gone: bool = False
 
     @property
     def saved_answers(self) -> int:
         return sum(result.source is Source.SAVED for result in self.known)
+
+    @property
+    def not_sent(self) -> dict[str, dict[str, str]]:
+        """The requests that a model can't get, and why, by model."""
+        reasons: dict[str, dict[str, str]] = {}
+        for result in self.known:
+            if result.completion.outcome is Outcome.MISSING and result.completion.error:
+                reason = result.completion.error.removeprefix(NOT_SENT)
+                reasons.setdefault(result.model, {})[result.case_id] = reason
+        return reasons
 
     def require_prices(self) -> None:
         """A cost limit only holds when the cost of every call is known."""
@@ -69,25 +81,28 @@ def make_plan(config: Config) -> Plan:
     answers = load_answers(config.baseline)
     old = config.baseline
     # A cost limit needs a price for every call, and nobody publishes one for a model that has ended.
-    ask_old = not has_ended(old.model) or find_price(prices, old.provider, old.model) is not None
+    old_is_gone = has_ended(old.model) and find_price(prices, old.provider, old.model) is None
     calls: list[Call] = []
     known: list[CaseResult] = []
     for call in planned_calls(cases, fixed_cases, config.samples_per_case):
         saved = answers.get(fingerprint(call.case), []) if call.role is Role.BASELINE else []
         if call.sample < len(saved):
             known.append(case_result(call, saved[call.sample], config, prices, Source.SAVED))
-        elif call.role is Role.BASELINE and not ask_old:
+        elif call.role is Role.BASELINE and old_is_gone:
             known.append(without_asking(call, config, prices))
+        elif problem := unsendable(config.target(call.role).provider, call.case):
+            known.append(without_asking(call, config, prices, NOT_SENT + problem))
         else:
             calls.append(call)
-    return Plan(config, cases, fixed_cases, prices, calls, known, estimate_run(calls, config, prices))
+    return Plan(config, cases, fixed_cases, prices, calls, known, estimate_run(calls, config, prices), old_is_gone)
 
 
 def plan_to_save(config: Config) -> Plan:
     """Only the calls to the old model, for answers that aren't saved yet."""
     plan = make_plan(config.model_copy(update={"fix": None}))
     calls = [call for call in plan.calls if call.role is Role.BASELINE]
-    return replace(plan, calls=calls, estimate=estimate_run(calls, config, plan.prices))
+    known = [result for result in plan.known if result.role is Role.BASELINE]
+    return replace(plan, calls=calls, known=known, estimate=estimate_run(calls, config, plan.prices))
 
 
 def ask(plan: Plan, progress: Progress | None = None) -> RunOutcome:
@@ -158,10 +173,12 @@ def suggested(config: Config, cases: list[TestCase], results: list[CaseResult]) 
     return suggestion.lines if suggestion else []
 
 
-def without_asking(call: Call, config: Config, prices: PriceTable) -> CaseResult:
-    """The old model is shut down, so its answer comes from the user's log or stays missing."""
-    logged = logged_answer(call.case) if is_the_logged_model(call.case, config.baseline.model) else None
-    return case_result(call, logged or NO_ANSWER, config, prices, Source.LOG if logged else None)
+def without_asking(call: Call, config: Config, prices: PriceTable, reason: str | None = None) -> CaseResult:
+    """Nobody can ask this model, so the old one's answer comes from the user's log. Any other stays missing."""
+    is_logged = call.role is Role.BASELINE and is_the_logged_model(call.case, config.baseline.model)
+    logged = logged_answer(call.case) if is_logged else None
+    missing = NO_ANSWER.model_copy(update={"error": reason})
+    return case_result(call, logged or missing, config, prices, Source.LOG if logged else None)
 
 
 def judge(cases: list[TestCase], results: list[CaseResult], config: Config) -> tuple[list[CheckResult], Verdict]:

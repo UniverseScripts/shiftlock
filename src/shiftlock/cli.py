@@ -251,7 +251,7 @@ def save(
     """Save the old model's answers now, so that you can still compare after its shutdown."""
     config = load_config(config_path)
     plan, model = plan_to_save(config), config.baseline.model
-    if plan.saved_answers < len(plan.known):
+    if plan.old_is_gone and plan.saved_answers < len(plan.known):
         typer.echo(f"{model} is shut down, so it can't answer any more. {plan.saved_answers} answer(s) are saved.")
         raise typer.Exit(ExitCode.INCONCLUSIVE)
     if not plan.calls:

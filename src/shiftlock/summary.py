@@ -26,6 +26,7 @@ ON_THE_MAP = {Status.ENDED: "ended", Status.REROUTED: "ended", Status.ENDING: "e
 NAMES_SHOWN = 5
 LIST_IS_OLD_AFTER_DAYS = 60
 MAX_VALUE = 40
+MAX_NOT_SENT = 5
 
 
 def shorten(names: list[str], shown: int = NAMES_SHOWN) -> str:
@@ -150,10 +151,16 @@ def estimate_summary(plan: Plan) -> str:
         cost = f"unknown ({len(requests)} request(s) with {UNKNOWN_COST}: {name_some(requests)})"
     count, model = plan.saved_answers, plan.config.baseline.model
     saved = f"{count} answer(s) from {model} are saved already and cost nothing\n" if count else ""
+    not_sent = ""
+    for model, reasons in plan.not_sent.items():
+        not_sent += f"\n{len(reasons)} request(s) can't be sent to {model} and stay untested there:"
+        not_sent += "".join(f"\n  - {case_id}: {reason}" for case_id, reason in list(reasons.items())[:MAX_NOT_SENT])
+        if (more := len(reasons) - MAX_NOT_SENT) > 0:
+            not_sent += f"\n  - and {more} more"
     return (
         f"{len(plan.cases)} case(s), {estimate.calls} call(s)\n{saved}"
         f"~{estimate.input_tokens:,} input tokens, up to {estimate.max_output_tokens:,} output tokens\n"
-        f"Worst-case cost: {cost}"
+        f"Worst-case cost: {cost}{not_sent}"
     )
 
 

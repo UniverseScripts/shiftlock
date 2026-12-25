@@ -146,10 +146,15 @@ they contain emails or phone numbers, if you don't want to keep those. It also n
 compares one old model with one new one. If your log says that a request went to another model, the verdict says so, and
 that answer doesn't count as the old model's.
 
-Anthropic runs use the same file: shiftlock translates messages, tools, JSON schemas, `stop` and
-`top_p` for you. Settings with no Anthropic equivalent are named as "not tested".
+Claude gets the same requests in its own notation: messages, pictures, PDF files, JSON schemas, tools and how the model
+may call them, `stop` and `top_p`. What Claude has no equivalent for is named:
 
-**JSON mode** (`"response_format": {"type": "json_object"}`) is one of those: Claude only has
+- **Sent without it, and "not tested":** other settings, JSON mode, the `name` of a message's author, and the `detail` of
+  a picture.
+- **Not sent at all:** requests with audio, with a file that is only stored at OpenAI (`file_id`), or with an earlier tool
+  call whose arguments aren't a JSON object. The verdict is then "conditional" at best.
+
+**JSON mode** (`"response_format": {"type": "json_object"}`) needs a second look: Claude only has
 [JSON with a schema](https://platform.claude.com/docs/en/build-with-claude/structured-outputs). In our test
 (25 Dec 2026, invented requests), `claude-haiku-5-5` put 14 of 18 answers to JSON-mode requests into a code fence,
 which breaks code that parses the answer directly. With a schema, none of 84 answers had one.
@@ -273,6 +278,10 @@ Completions requests on 25 December 2026, one short request per setting and mode
 - OpenAI documents most of this in its [GPT-6 guide](https://developers.openai.com/api/docs/guides/latest-model/gpt-6-astra).
 - Newer Claude models refuse `temperature` and `top_p` if they aren't the default
   ([release notes](https://platform.claude.com/docs/en/release-notes/overview)).
+- Opus 5.5 and 5.6, Sonnet 5.5 and 5.6, Fable 5.1 and 5.2 and Mythos 5.1 and 5.2 refuse a forced tool call
+  (`tool_choice` set to `required` or to one tool), and Claude models since 4.6 refuse a conversation that ends with an
+  assistant message ([Anthropic's list of errors](https://platform.claude.com/docs/en/api/errors)). No setting helps, so
+  your app has to change. We saw the first with Sonnet 5.6, Opus 5.5 and Opus 5.6, the second with Haiku 5.5.
 
 ## Verdict rules (v1, strict)
 
