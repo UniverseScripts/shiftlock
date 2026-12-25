@@ -8,6 +8,7 @@ from typing import Any
 from jinja2 import Environment, PackageLoader, select_autoescape
 
 from shiftlock import __version__
+from shiftlock.checks import unread_answers
 from shiftlock.config import Config
 from shiftlock.domain import CaseResult, CheckResult, Role, Verdict
 from shiftlock.fix import describe
@@ -63,6 +64,7 @@ def write_run(
             "title": "",
             "verdict": verdict,
             "failures": candidate_failures(results, check_results, verdict, Role.CANDIDATE),
+            "unread": unread_pairs(results, check_results, Role.CANDIDATE),
         }
     ]
     if config.fix and verdict_with_fix and checks_with_fix is not None:
@@ -77,6 +79,7 @@ def write_run(
                 "title": title_with_fix(summary),
                 "verdict": verdict_with_fix,
                 "failures": candidate_failures(results, fixed_checks, verdict_with_fix, Role.CANDIDATE_WITH_FIX),
+                "unread": unread_pairs(results, fixed_checks, Role.CANDIDATE_WITH_FIX),
             }
         )
     write_private_file(directory / "raw.jsonl", "".join(result.model_dump_json() + "\n" for result in results))
@@ -93,6 +96,15 @@ def render_html(decision: dict[str, Any], sections: list[dict[str, Any]]) -> str
     return environment.get_template("report.html.j2").render(
         decision=decision, sections=sections, old_answers=old_answers(decision)
     )
+
+
+def unread_pairs(results: list[CaseResult], check_results: list[CheckResult], role: Role) -> list[dict[str, Any]]:
+    """The texts that no check reads, each next to the old model's answer."""
+    old = {(result.case_id, result.sample): result.completion for result in results if result.role is Role.BASELINE}
+    return [
+        {"case_id": new.case_id, "baseline": old.get((new.case_id, new.sample)), "candidate": new.completion}
+        for new in unread_answers(results, check_results, role)
+    ]
 
 
 def candidate_failures(

@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from shiftlock.answers import fingerprint, load_answers, logged_answer, save_answer
-from shiftlock.checks import evaluate_all
+from shiftlock.checks import evaluate_all, unread_answers
 from shiftlock.config import Config
 from shiftlock.domain import CaseResult, CheckResult, Completion, Decision, Outcome, Role, Source, TestCase, Verdict
 from shiftlock.errors import ConfigError, RunStoppedError
@@ -142,6 +142,11 @@ def without_asking(call: Call, config: Config, prices: PriceTable) -> CaseResult
 def judge(cases: list[TestCase], results: list[CaseResult], config: Config) -> tuple[list[CheckResult], Verdict]:
     check_results = evaluate_all(cases, results, config.checks)
     verdict = decide(cases, results, check_results, config.thresholds, config.samples_per_case)
+    if unread := unread_answers(results, check_results, Role.CANDIDATE):
+        verdict.reasons.append(
+            f"not compared: the wording of {len(unread)} of {len(cases)} answer(s). "
+            "Read them in the report, or add a rule for them"
+        )
     verdict.reasons.extend(untested_settings(cases, {config.baseline.provider, config.candidate.provider}))
     return check_results, verdict
 
