@@ -7,35 +7,27 @@ from jsonschema import Draft202012Validator
 
 from shiftlock.config import CheckConfig
 from shiftlock.domain import CaseResult, CheckResult, Completion, Outcome, Role, TestCase
+from shiftlock.values import CODE_FENCE, compare_values, content_of, is_prose, shown
 
 WHOLE_ANSWERS = {Outcome.COMPLETE, Outcome.REFUSED}
 SILENT_ON_CONTENT = {"answered", "max_latency_ms", "max_cost_usd"}
-READS_THE_TEXT = {"json_valid", "same_label_as_baseline", "contains", "not_contains", "regex"}
-CODE_FENCE = re.compile(r"\s*```\w*\n(.*)\n\s*```\s*", re.DOTALL)
-MAX_LABEL_WORDS = 3
+RULES_ON_TEXT = {"contains", "not_contains", "regex"}
+READS_THE_TEXT = {"json_valid", "same_label_as_baseline"} | RULES_ON_TEXT
 MAX_LABEL_LENGTH = 40
+MAX_NAMED_CHANGES = 5
 
 Check = tuple[str, bool, bool, str]
 
 
 def evaluate_all(cases: list[TestCase], results: list[CaseResult], checks: list[CheckConfig]) -> list[CheckResult]:
     cases_by_id = {case.id: case for case in cases}
-    baseline_results = {
-        (result.case_id, result.sample): result
-        for result in results
-        if result.role is Role.BASELINE and result.completion.outcome in WHOLE_ANSWERS
-    }
-    old_answers: dict[str, list[Completion]] = defaultdict(list)
-    for (case_id, _), old in baseline_results.items():
-        old_answers[case_id].append(old.completion)
+    old_answers = whole_answers(results, Role.BASELINE)
     scored: list[CheckResult] = []
     for result in results:
-        if result.completion.outcome in (Outcome.ERROR, Outcome.MISSING):
-            continue
         case = cases_by_id[result.case_id]
-        baseline = baseline_results.get((result.case_id, result.sample))
-        labels = labels_in(old_answers[case.id]) if result.role is Role.CANDIDATE else set()
-        for name, blocking, passed, detail in evaluate(case, result, baseline, checks, labels):
+        if result.completion.outcome in (Outcome.ERROR, Outcome.MISSING) or hit_our_limit(case, result.completion):
+            continue
+        for name, blocking, passed, detail in evaluate(case, result, old_answers[case.id], checks):
             scored.append(
                 CheckResult(
                     case_id=result.case_id,
@@ -50,22 +42,34 @@ def evaluate_all(cases: list[TestCase], results: list[CaseResult], checks: list[
     return scored
 
 
+def whole_answers(results: list[CaseResult], role: Role) -> dict[str, list[Completion]]:
+    answers: dict[str, list[Completion]] = defaultdict(list)
+    for result in results:
+        if result.role is role and result.completion.outcome in WHOLE_ANSWERS:
+            answers[result.case_id].append(result.completion)
+    return answers
+
+
+def hit_our_limit(case: TestCase, answer: Completion) -> bool:
+    """The app sends no token limit, so only shiftlock cut this answer off. It says nothing about a model."""
+    return case.max_tokens is None and answer.outcome is Outcome.TRUNCATED
+
+
 def evaluate(
-    case: TestCase,
-    result: CaseResult,
-    baseline: CaseResult | None,
-    checks: list[CheckConfig],
-    old_labels: set[str] | None = None,
+    case: TestCase, result: CaseResult, old_answers: list[Completion], checks: list[CheckConfig]
 ) -> list[Check]:
+    """Every check that fits this answer. `old_answers` are all whole answers of the old model to the same request."""
     completion = result.completion
     outcomes: list[Check] = []
     wants_json = case.output_schema is not None or (case.response_format or {}).get("type") == "json_object"
-    parsed: Any = None
     if completion.outcome is Outcome.TRUNCATED:
         return [("json_valid" if wants_json else "answered", True, False, "the answer was cut off at the token limit")]
+    old_contents = [content for answer in old_answers if (content := content_of(answer))]
+    content = content_of(completion)
     if wants_json and not completion.tool_calls:
         parsed, error = parse_json(completion.text)
         outcomes.append(("json_valid", True, error is None, error or ""))
+        content = content if error else ("json", parsed)
         if case.output_schema is not None:
             outcomes.append(("schema_match", True, *schema_match(parsed, case.output_schema)))
     else:
@@ -73,15 +77,24 @@ def evaluate(
         answered = completion.outcome is not Outcome.REFUSED and bool(text or completion.tool_calls)
         problem = "the model refused" if completion.outcome is Outcome.REFUSED else "the answer is empty"
         outcomes.append(("answered", True, answered, "" if answered else problem))
-        if answered and old_labels and not wants_json:
-            same = text in old_labels
-            outcomes.append(("same_label_as_baseline", False, same, "" if same else "the label changed"))
+        if answered and not completion.tool_calls:
+            if any(kind == "json" for kind, _ in old_contents):
+                parsed, error = parse_json(completion.text)
+                outcomes.append(("json_valid", False, error is None, error or ""))
+                content = content if error else ("json", parsed)
+            elif result.role is Role.CANDIDATE and (labels := labels_in(old_answers)):
+                changed = "" if text in labels else f"{shown((old_answers[0].text or '').strip())} -> {shown(text)}"
+                outcomes.append(("same_label_as_baseline", False, not changed, changed))
     if case.tools:
         outcomes.append(("tool_calls_valid", True, *tool_calls_valid(case, result)))
-        if case.expected_tool_calls is None and baseline is not None and result.role is Role.CANDIDATE:
-            outcomes.append(("same_tools_as_baseline", False, *same_tools(result, baseline)))
+        if case.expected_tool_calls is None and old_answers and result.role is Role.CANDIDATE:
+            outcomes.append(("same_tools_as_baseline", False, *same_tools(completion, old_answers)))
     if case.expected_tool_calls is not None:
         outcomes.append(("tool_call_match", True, *tool_call_match(case, result)))
+    elif content and result.role is Role.CANDIDATE:
+        comparable = [values for kind, values in old_contents if kind == content[0]]
+        if comparable:
+            outcomes.append(("same_values_as_baseline", False, *same_values(content[1], comparable)))
     for check in checks:
         outcomes.append((check_name(check), check.blocking, *configured_check(check, result)))
     return outcomes
@@ -138,16 +151,25 @@ def tool_call_match(case: TestCase, result: CaseResult) -> tuple[bool, str]:
     return True, ""
 
 
-def same_tools(result: CaseResult, baseline: CaseResult) -> tuple[bool, str]:
-    expected = [call.name for call in baseline.completion.tool_calls]
-    actual = [call.name for call in result.completion.tool_calls]
-    return expected == actual, "" if expected == actual else f"baseline called {expected}, candidate called {actual}"
+def same_tools(answer: Completion, old_answers: list[Completion]) -> tuple[bool, str]:
+    known, called = [tools_called(old) for old in old_answers], tools_called(answer)
+    return called in known, "" if called in known else f"baseline called {known[0]}, candidate called {called}"
+
+
+def tools_called(answer: Completion) -> list[str]:
+    return sorted(call.name for call in answer.tool_calls)
+
+
+def same_values(new: Any, old_answers: list[Any]) -> tuple[bool, str]:
+    changed, _ = compare_values(new, old_answers)
+    more = [f"and {len(changed) - MAX_NAMED_CHANGES} more"] if len(changed) > MAX_NAMED_CHANGES else []
+    return not changed, "; ".join(changed[:MAX_NAMED_CHANGES] + more)
 
 
 def labels_in(answers: list[Completion]) -> set[str]:
     """The old model's answers to one request if all are as short as a label, such as "Positive" or "not spam"."""
     labels = {(answer.text or "").strip() for answer in answers}
-    short = all(0 < len(label) <= MAX_LABEL_LENGTH and len(label.split()) <= MAX_LABEL_WORDS for label in labels)
+    short = all(0 < len(label) <= MAX_LABEL_LENGTH and not is_prose(label) for label in labels)
     return labels if short and not any(answer.tool_calls for answer in answers) else set()
 
 
@@ -156,19 +178,26 @@ def kind_of(check: CheckResult) -> str:
 
 
 def unread_answers(results: list[CaseResult], check_results: list[CheckResult], role: Role) -> list[CaseResult]:
-    """One answer per case whose text no check reads, so a person has to."""
-    read = {
-        (check.case_id, check.sample)
-        for check in check_results
-        if check.role is role and kind_of(check) in READS_THE_TEXT
-    }
+    """One answer per case with a longer text that no check reads, so a person has to."""
+    old_answers = whole_answers(results, Role.BASELINE)
+    kinds: dict[tuple[str, int], set[str]] = defaultdict(set)
+    for check in check_results:
+        if check.role is role:
+            kinds[check.case_id, check.sample].add(kind_of(check))
     unread: dict[str, CaseResult] = {}
     for result in results:
-        completion = result.completion
-        is_text = (
-            completion.outcome is Outcome.COMPLETE and (completion.text or "").strip() and not completion.tool_calls
-        )
-        if result.role is role and is_text and (result.case_id, result.sample) not in read:
+        answer = result.completion
+        if result.role is not role or answer.outcome is not Outcome.COMPLETE:
+            continue
+        read_by = kinds[result.case_id, result.sample]
+        if content := content_of(answer):
+            known = [
+                old[1] for given in old_answers[result.case_id] if (old := content_of(given)) and old[0] == content[0]
+            ]
+            is_unread = compare_values(content[1], known)[1] and not read_by & RULES_ON_TEXT
+        else:
+            is_unread = bool((answer.text or "").strip()) and not answer.tool_calls and not read_by & READS_THE_TEXT
+        if is_unread:
             unread.setdefault(result.case_id, result)
     return list(unread.values())
 

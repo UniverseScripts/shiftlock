@@ -109,6 +109,7 @@ def schema_case(case_id: str = "c1") -> TestCase:
         messages=[{"role": "user", "content": "I want my money back"}],
         response_format={"type": "json_schema", "json_schema": {"name": "intent", "schema": SCHEMA}},
         output_schema=SCHEMA,
+        max_tokens=200,
     )
 
 

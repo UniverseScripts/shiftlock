@@ -103,6 +103,14 @@ def test_every_request_counts(old: str, expected: tuple[Decision, ...]) -> None:
         (["good", "server error", "good"], ["good"] * 3, GO),
         (["good"] * 3, [], LOOK),
         ([], [], LOOK),
+        # One bad try of the old model excuses one of the new model, not all of them.
+        (["good", "bad", "good"], ["bad"] * 3, NO_GO),
+        (["good", "bad", "good"], ["bad", "good", "bad"], NO_GO),
+        (["good", "bad", "good"], ["good", "good", "bad"], GO),
+        (["good", "cut off", "good"], ["cut off"] * 3, NO_GO),
+        (["bad", "bad", "good"], ["good"] * 3, GO),
+        (["good"], ["good", "good", "bad"], NO_GO),
+        (["bad"] * 3, ["bad"] * 3, GO),
     ],
 )
 def test_a_passing_error_hides_nothing(old: list[str], new: list[str], expected: Decision) -> None:
@@ -144,7 +152,7 @@ def test_a_request_without_anything_to_compare_is_named(old: str, new: str) -> N
     [
         ("call", "call", Decision.GO, "no regressions"),
         ("call", "bad", Decision.NO_GO, "json_valid"),
-        ("good", "call", Decision.CONDITIONAL, "same_tools_as_baseline"),
+        ("good", "call", Decision.CONDITIONAL, "2 of 2 request(s) got another value, label or tool call: c0, c1."),
     ],
 )
 def test_a_request_with_tools_and_a_json_format(old: str, new: str, expected: Decision, reason: str) -> None:
@@ -198,7 +206,7 @@ def test_the_limit_is_to_blame_only_if_the_old_answer_fitted(old: str, new: str,
         CaseResult(case_id="c0", sample=0, role=role, provider="fake", model="m", completion=ANSWERS[answer])
         for role, answer in ((Role.BASELINE, old), (Role.CANDIDATE, new))
     ]
-    assert cut_off_by_candidate(results) == expected
+    assert cut_off_by_candidate([schema_case("c0")], results) == expected
 
 
 def test_nothing_is_compared_if_both_models_cut_everything_off() -> None:
@@ -270,3 +278,73 @@ def test_only_the_new_models_errors_lead_to_a_suggested_fix() -> None:
         for role in (Role.BASELINE, Role.CANDIDATE)
     ]
     assert candidate_errors(failed) == [f"HTTP 500 from {Role.CANDIDATE}"]
+
+
+def three_tries(tries: dict[str, tuple[list[str], list[str]]], **fields: object) -> Verdict:
+    """30 requests that are fine, and the given ones."""
+    names = [*(f"c{number}" for number in range(30)), *tries]
+    cases = [schema_case(name).model_copy(update=fields if name in tries else {}) for name in names]
+    results = [
+        CaseResult(case_id=case.id, sample=sample, role=role, provider="p", model="m", completion=ANSWERS[answer])
+        for case in cases
+        for role, answers in zip(
+            (Role.BASELINE, Role.CANDIDATE), tries.get(case.id, (["good"] * 3, ["good"] * 3)), strict=True
+        )
+        for sample, answer in enumerate(answers)
+    ]
+    return decide(cases, results, evaluate_all(cases, results, []), Thresholds(), samples_per_case=3)
+
+
+def test_the_reasons_name_the_tries_of_both_models() -> None:
+    verdict = three_tries({"x": (["good", "bad", "good"], ["bad"] * 3), "y": (["good"] * 3, ["good", "bad", "good"])})
+    assert "x failed 3 of 3 tries, the old model 1 of 3 (json_valid)" in verdict.reasons[0]
+    assert "y failed 1 of 3 tries (json_valid)" in verdict.reasons[0]
+    [reason] = three_tries({"x": (["good"], ["bad"])}).reasons
+    assert "x (json_valid)" in reason
+    [reason] = three_tries({"x": (["good", "bad"], ["bad"])}).reasons
+    assert "x failed 1 of 1 tries, the old model 1 of 2 (json_valid)" in reason
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        (["good"] * 3, ["cut off"] * 3),
+        (["cut off"] * 3, ["good"] * 3),
+        (["cut off"] * 3, ["cut off"] * 3),
+        (["good", "cut off", "good"], ["good"] * 3),
+        (["good"] * 3, ["good", "good", "cut off"]),
+    ],
+)
+def test_shiftlocks_own_token_limit_is_nobodys_fault(old: list[str], new: list[str]) -> None:
+    """The app sends no limit, so its answers are never cut off."""
+    verdict = three_tries({"x": (old, new)}, max_tokens=None)
+    assert verdict.decision is LOOK
+    [reason] = verdict.reasons
+    assert "1 of 31 request(s) set no token limit" in reason and "(x)" in reason
+    assert "Raise `max_tokens` in shiftlock.yaml" in reason
+
+
+def test_a_real_break_shows_even_if_another_try_hit_shiftlocks_limit() -> None:
+    assert three_tries({"x": (["good"] * 3, ["cut off", "bad", "good"])}, max_tokens=None).decision is NO_GO
+    assert three_tries({"x": (["cut off"] * 3, ["bad"] * 3)}, max_tokens=None).decision is NO_GO
+    assert three_tries({"x": (["good"] * 3, ["rejected"] * 3)}, max_tokens=None).decision is NO_GO
+    assert three_tries({"x": (["rejected"] * 3, ["cut off"] * 3)}, max_tokens=None).decision is GO
+
+
+def test_only_a_limit_of_the_app_can_be_too_low() -> None:
+    results = [
+        CaseResult(case_id="c0", sample=0, role=role, provider="fake", model="m", completion=ANSWERS[answer])
+        for role, answer in ((Role.BASELINE, "good"), (Role.CANDIDATE, "cut off"))
+    ]
+    assert cut_off_by_candidate([schema_case("c0")], results) == {"c0"}
+    assert cut_off_by_candidate([schema_case("c0").model_copy(update={"max_tokens": None})], results) == set()
+
+
+def test_failing_calls_of_the_new_model_are_not_hidden_behind_the_old_one() -> None:
+    lost = ["good", "server error", "good"]
+    few = three_tries({f"x{number}": (["good"] * 3, lost) for number in range(3)})
+    assert few.decision is GO
+    assert "3 of 99 calls to the candidate failed, e.g. HTTP 500: try again later" in few.reasons
+    many = three_tries({f"x{number}": (["good"] * 3, lost) for number in range(20)})
+    assert many.decision is Decision.INCONCLUSIVE
+    assert "13% of calls to the candidate failed (limit 10%), e.g. HTTP 500: try again later" in many.reasons

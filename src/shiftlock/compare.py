@@ -141,7 +141,7 @@ def compare(plan: Plan, progress: Progress | None = None) -> Comparison:
 
 def suggested(config: Config, cases: list[TestCase], results: list[CaseResult]) -> list[str]:
     """What to change in the requests so that the new model answers them, in the words of a verdict."""
-    errors, cut_off = candidate_errors(results), cut_off_by_candidate(results)
+    errors, cut_off = candidate_errors(results), cut_off_by_candidate(cases, results)
     suggestion = suggest_fix(config.candidate.model, errors, cases, config.fix, cut_off, config.max_tokens)
     return suggestion.lines if suggestion else []
 
