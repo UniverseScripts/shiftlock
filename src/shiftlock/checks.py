@@ -8,7 +8,7 @@ from jsonschema import Draft202012Validator
 from shiftlock.config import CheckConfig
 from shiftlock.domain import CaseResult, CheckResult, Completion, Outcome, Role, TestCase
 
-UNSCORED_OUTCOMES = {Outcome.ERROR, Outcome.TRUNCATED, Outcome.MISSING}
+WHOLE_ANSWERS = {Outcome.COMPLETE, Outcome.REFUSED}
 SILENT_ON_CONTENT = {"answered", "max_latency_ms", "max_cost_usd"}
 READS_THE_TEXT = {"json_valid", "same_label_as_baseline", "contains", "not_contains", "regex"}
 MAX_LABEL_WORDS = 3
@@ -22,14 +22,14 @@ def evaluate_all(cases: list[TestCase], results: list[CaseResult], checks: list[
     baseline_results = {
         (result.case_id, result.sample): result
         for result in results
-        if result.role is Role.BASELINE and result.completion.outcome not in UNSCORED_OUTCOMES
+        if result.role is Role.BASELINE and result.completion.outcome in WHOLE_ANSWERS
     }
     old_answers: dict[str, list[Completion]] = defaultdict(list)
     for (case_id, _), old in baseline_results.items():
         old_answers[case_id].append(old.completion)
     scored: list[CheckResult] = []
     for result in results:
-        if result.completion.outcome in UNSCORED_OUTCOMES:
+        if result.completion.outcome in (Outcome.ERROR, Outcome.MISSING):
             continue
         case = cases_by_id[result.case_id]
         baseline = baseline_results.get((result.case_id, result.sample))
@@ -60,6 +60,8 @@ def evaluate(
     outcomes: list[Check] = []
     wants_json = case.output_schema is not None or (case.response_format or {}).get("type") == "json_object"
     parsed: Any = None
+    if completion.outcome is Outcome.TRUNCATED:
+        return [("json_valid" if wants_json else "answered", True, False, "the answer was cut off at the token limit")]
     if wants_json:
         parsed, error = parse_json(completion.text)
         outcomes.append(("json_valid", True, error is None, error or ""))

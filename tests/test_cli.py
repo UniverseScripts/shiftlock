@@ -8,10 +8,10 @@ import pytest
 from typer.testing import CliRunner, Result
 
 from shiftlock import cli, compare
-from shiftlock.domain import Completion, TestCase
+from shiftlock.domain import CaseResult, Completion, Outcome, Role, TestCase
 from shiftlock.errors import ExitCode, ProviderError
 from shiftlock.providers.base import provider_error
-from tests.conftest import LOOKUP_TOOL, FakeProvider, completion, openai_with_fake_api, tool_call
+from tests.conftest import LOOKUP_TOOL, FakeProvider, completion, make_config, openai_with_fake_api, tool_call
 
 EXAMPLE = Path(__file__).parent.parent / "examples" / "sample.jsonl"
 FAKE_KEY = "sk-test-DO-NOT-LEAK-1234567890abcdef"
@@ -235,6 +235,52 @@ def test_run_with_a_fix_that_is_not_enough_suggests_the_rest(workspace: Path, mo
     today, with_fix = result.output.split("With your fix")
     assert "documented fix to try" not in today
     assert "change it to `fix: {set: {reasoning_effort: none, verbosity: low}}`" in with_fix
+
+
+def run_with_limits(workspace: Path, monkeypatch: pytest.MonkeyPatch, needed: int, config: str) -> Result:
+    """Two requests with room for 5 tokens. The new model needs more for the same word."""
+
+    def answer(case: TestCase, model: str) -> Completion:
+        if model != "base-model" and (case.max_tokens or 0) < needed:
+            return completion("Posit", outcome=Outcome.TRUNCATED)
+        return completion("Positive")
+
+    prepare(workspace, monkeypatch)
+    monkeypatch.setattr(compare, "create_provider", lambda name: FakeProvider(answer))
+    lines = [
+        {"custom_id": str(number), "body": {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 5}}
+        for number in range(2)
+    ]
+    Path("log.jsonl").write_text("\n".join(json.dumps(line) for line in lines), encoding="utf-8")
+    settings = Path("shiftlock.yaml").read_text(encoding="utf-8")
+    Path("shiftlock.yaml").write_text(settings + config, encoding="utf-8")
+    assert runner.invoke(cli.app, ["import", "log.jsonl"]).exit_code == 0
+    return runner.invoke(cli.app, ["run", "--yes"])
+
+
+def test_run_suggests_a_higher_token_limit_and_it_helps(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    first = run_with_limits(workspace, monkeypatch, 8, "")
+    assert "Verdict: NO-GO" in first.output
+    suggested = "fix: {set: {max_tokens: 1024}}"
+    assert f"fix to try: add `{suggested}` to shiftlock.yaml" in first.output
+
+    today, with_fix = run_with_limits(workspace, monkeypatch, 8, suggested).output.split("With your fix")
+    assert "NO-GO" in today
+    assert ": GO" in with_fix
+    assert "fix to try" not in with_fix
+
+
+def test_the_suggested_limit_is_not_below_the_one_in_shiftlock_yaml() -> None:
+    case = TestCase(id="c0", messages=[], max_tokens=5, max_tokens_field="max_tokens")
+    cut_off = completion("Posit", outcome=Outcome.TRUNCATED)
+    result = CaseResult(case_id="c0", sample=0, role=Role.CANDIDATE, provider="fake", model="m", completion=cut_off)
+    [line] = compare.suggested(make_config(max_tokens=3000), [case], [result])
+    assert "{max_tokens: 3000}" in line
+
+
+def test_a_planned_limit_that_is_still_too_low_is_doubled(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    result = run_with_limits(workspace, monkeypatch, 5000, "fix: {set: {max_tokens: 2000}}")
+    assert "change it to `fix: {set: {max_tokens: 4000}}`" in result.output.split("With your fix")[1]
 
 
 def test_connections_are_closed_after_a_run(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:

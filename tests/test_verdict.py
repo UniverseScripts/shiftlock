@@ -1,11 +1,25 @@
+import pytest
+
 from shiftlock.checks import evaluate_all
 from shiftlock.config import Thresholds
 from shiftlock.domain import CaseResult, Completion, Decision, Outcome, Role, TestCase, Verdict
-from shiftlock.verdict import candidate_errors, decide
+from shiftlock.verdict import candidate_errors, cut_off_by_candidate, decide
 from tests.conftest import completion, schema_case
 
 GOOD = '{"intent": "refund"}'
 BAD = "refund please"
+CUT_OFF = completion('{"intent": "ref', outcome=Outcome.TRUNCATED)
+ANSWERS = {
+    "good": completion(GOOD),
+    "bad": completion(BAD),
+    "cut off": CUT_OFF,
+    "refused": completion("I can't help with that.", outcome=Outcome.REFUSED),
+    "rejected": Completion(api="fake", latency_ms=0, outcome=Outcome.ERROR, status_code=400, error="HTTP 400: no"),
+    "server error": Completion(
+        api="fake", latency_ms=0, outcome=Outcome.ERROR, status_code=500, error="HTTP 500: try again later"
+    ),
+    "missing": Completion(api="none", latency_ms=0, outcome=Outcome.MISSING),
+}
 
 
 def verdict_for(
@@ -46,10 +60,128 @@ def test_failure_on_both_models_is_not_a_regression() -> None:
 
 
 def test_too_few_usable_cases_is_inconclusive() -> None:
-    truncated = completion(GOOD, outcome=Outcome.TRUNCATED)
-    verdict = verdict_for([(completion(GOOD), completion(GOOD)), (completion(GOOD), truncated)])
+    verdict = verdict_for([(completion(GOOD), completion(GOOD)), (CUT_OFF, completion(GOOD))])
     assert verdict.decision is Decision.INCONCLUSIVE
     assert verdict.usable_cases == 1
+
+
+GO, LOOK, NO_GO = Decision.GO, Decision.CONDITIONAL, Decision.NO_GO
+NEW = ("good", "bad", "cut off", "refused", "rejected", "server error")
+
+
+@pytest.mark.parametrize(
+    ("old", "expected"),
+    [
+        ("good", (GO, NO_GO, NO_GO, NO_GO, NO_GO, LOOK)),
+        # What the old model got wrong already can't get worse, but a request that it accepted can still be rejected.
+        ("bad", (GO, GO, GO, GO, NO_GO, LOOK)),
+        ("cut off", (GO, GO, GO, GO, NO_GO, LOOK)),
+        ("refused", (GO, GO, GO, GO, NO_GO, LOOK)),
+        # The old model never answered this request, so there is nothing to lose.
+        ("rejected", (GO, GO, GO, GO, GO, GO)),
+        # Nobody knows what the old model would have said, so the new answer has to stand on its own.
+        ("server error", (LOOK, NO_GO, NO_GO, NO_GO, NO_GO, LOOK)),
+        ("missing", (LOOK, NO_GO, NO_GO, NO_GO, NO_GO, LOOK)),
+    ],
+)
+def test_every_request_counts(old: str, expected: tuple[Decision, ...]) -> None:
+    """One request among 30 good ones, with every combination of what the two models can do."""
+    fine = [(completion(GOOD), completion(GOOD))] * 30
+    found = {new: verdict_for([*fine, (ANSWERS[old], ANSWERS[new])], Thresholds()).decision for new in NEW}
+    assert found == dict(zip(NEW, expected, strict=True))
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "expected"),
+    [
+        (["good"] * 3, ["bad", "server error", "good"], NO_GO),
+        (["good"] * 3, ["good", "server error", "cut off"], NO_GO),
+        (["good"] * 3, ["good", "server error", "good"], GO),
+        (["good"] * 3, ["server error"] * 3, LOOK),
+        (["good", "server error", "good"], ["rejected"] * 3, NO_GO),
+        (["good", "server error", "good"], ["bad"] * 3, NO_GO),
+        (["good", "server error", "good"], ["good"] * 3, GO),
+        (["good"] * 3, [], LOOK),
+        ([], [], LOOK),
+    ],
+)
+def test_a_passing_error_hides_nothing(old: list[str], new: list[str], expected: Decision) -> None:
+    cases = [schema_case(f"c{number}") for number in range(31)]
+    tries = {case.id: (["good"] * 3, ["good"] * 3) for case in cases} | {"c0": (old, new)}
+    results = [
+        CaseResult(case_id=name, sample=sample, role=role, provider="fake", model="m", completion=ANSWERS[answer])
+        for name, both in tries.items()
+        for role, answers in zip((Role.BASELINE, Role.CANDIDATE), both, strict=True)
+        for sample, answer in enumerate(answers)
+    ]
+    verdict = decide(cases, results, evaluate_all(cases, results, []), Thresholds(), samples_per_case=3)
+    assert verdict.decision is expected
+
+
+def test_the_reasons_say_what_happened_to_a_request() -> None:
+    fine = [(completion(GOOD), completion(GOOD))] * 30
+    cut_off = verdict_for([*fine, (completion(GOOD), CUT_OFF)], Thresholds())
+    assert "c30 (json_valid)" in cut_off.reasons[0]
+    failed = verdict_for([*fine, (completion(GOOD), ANSWERS["server error"])], Thresholds())
+    assert failed.reasons == [
+        "1 of 31 request(s) got no answer from the candidate (c30), e.g. HTTP 500: try again later"
+    ]
+
+
+@pytest.mark.parametrize("new", ["good", "bad", "cut off"])
+@pytest.mark.parametrize("old", ["rejected", "cut off"])
+def test_a_request_without_anything_to_compare_is_named(old: str, new: str) -> None:
+    fine = [(completion(GOOD), completion(GOOD))] * 30
+    verdict = verdict_for([*fine, (ANSWERS[old], ANSWERS[new])], Thresholds())
+    assert verdict.decision is Decision.GO
+    assert "not compared: 1 of 31 request(s) that the old model rejected or cut off (c30)" in verdict.reasons
+    assert len(verdict.reasons) == 2
+    assert not any("not compared" in reason for reason in verdict_for(fine, Thresholds()).reasons)
+
+
+def test_a_rejected_request_is_named_once() -> None:
+    fine = [(completion(GOOD), completion(GOOD))] * 30
+    [reason] = verdict_for([*fine, (completion(GOOD), ANSWERS["rejected"])], Thresholds()).reasons
+    assert "rejected 1 of 31" in reason
+
+
+@pytest.mark.parametrize("called", [True, False])
+def test_cost_leaves_out_a_request_that_lost_a_try(called: bool) -> None:
+    """Lost to a server error, or never called because the cost limit was reached."""
+    cases = [schema_case("c0"), schema_case("c1")]
+    results = [
+        CaseResult(
+            case_id=case.id,
+            sample=sample,
+            role=role,
+            provider="fake",
+            model="m",
+            completion=ANSWERS["server error"] if lost else completion(GOOD),
+            cost_usd=0 if lost else 0.01,
+        )
+        for case in cases
+        for role in (Role.BASELINE, Role.CANDIDATE)
+        for sample in range(3)
+        for lost in [case.id == "c1" and role is Role.CANDIDATE and sample == 2]
+        if called or not lost
+    ]
+    verdict = decide(cases, results, evaluate_all(cases, results, []), Thresholds(min_cases=1), samples_per_case=3)
+    assert verdict.cost_change == 0
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "expected"), [("good", "cut off", {"c0"}), ("cut off", "cut off", set()), ("cut off", "good", set())]
+)
+def test_the_limit_is_to_blame_only_if_the_old_answer_fitted(old: str, new: str, expected: set[str]) -> None:
+    results = [
+        CaseResult(case_id="c0", sample=0, role=role, provider="fake", model="m", completion=ANSWERS[answer])
+        for role, answer in ((Role.BASELINE, old), (Role.CANDIDATE, new))
+    ]
+    assert cut_off_by_candidate(results) == expected
+
+
+def test_nothing_is_compared_if_both_models_cut_everything_off() -> None:
+    assert verdict_for([(CUT_OFF, CUT_OFF)] * 30, Thresholds()).decision is Decision.INCONCLUSIVE
 
 
 def test_high_error_rate_is_inconclusive() -> None:

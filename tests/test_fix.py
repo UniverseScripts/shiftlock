@@ -297,3 +297,54 @@ def test_unknown_rejections_get_no_suggestion() -> None:
     logged = logged_case(tools=[LOOKUP_TOOL], temperature=0)
     assert suggest_fix("gpt-6-luna", ["HTTP 400: something else"], [logged]) is None
     assert suggest_fix("some-other-model", [LUNA_TOOLS_ERROR], [logged]) is None
+
+
+@pytest.mark.parametrize(
+    ("model", "limits", "expected"),
+    [
+        ("claude-haiku-5-5", {"label": 5, "summary": 300}, {"max_tokens": 1024}),
+        ("claude-haiku-5-5", {"label": 2000}, {"max_tokens": 4000}),
+        ("claude-haiku-5-5", {"label": 5, "summary": 8000}, {"max_tokens": 8000}),  # no other request loses room
+        ("claude-haiku-5-5", {"label": None}, {"max_tokens": 2048}),  # it was cut off at shiftlock's own limit
+        ("gpt-6-luna", {"label": 5}, {"max_completion_tokens": 1024}),
+        ("gpt-4.1", {"label": 5}, {"max_tokens": 1024}),
+    ],
+)
+def test_a_limit_that_cut_answers_off_is_raised(
+    model: str, limits: dict[str, int | None], expected: dict[str, int]
+) -> None:
+    cases = [logged_case(id=name, max_tokens=limit, max_tokens_field="max_tokens") for name, limit in limits.items()]
+    suggestion = suggest_fix(model, [], cases, cut_off={"label"}, default_limit=1024)
+    assert suggestion is not None
+    assert suggestion.fix == fix(set=expected)
+    [line] = suggestion.lines
+    assert line.startswith("fix to try: add `fix: {set: ")
+    assert "your token limit cut off 1 answer(s) of the new model" in line
+
+
+def test_a_higher_limit_joins_the_other_changes() -> None:
+    cases = [logged_case(id="a", temperature=0), logged_case(id="b", max_tokens=5, max_tokens_field="max_tokens")]
+    suggestion = suggest_fix("claude-haiku-5-5", [CLAUDE_TEMPERATURE_ERROR], cases, cut_off={"b"}, default_limit=1024)
+    assert suggestion is not None
+    assert suggestion.fix == fix(set={"max_tokens": 1024}, remove=["temperature"])
+    [line] = suggestion.lines
+    assert "https://platform.claude.com" in line
+    assert "cut off 1 answer(s)" in line
+
+
+@pytest.mark.parametrize(
+    ("model", "planned", "expected"),
+    [
+        ("gpt-6-luna", {"remove": ["max_tokens"]}, {"set": {"max_completion_tokens": 1024}, "remove": ["max_tokens"]}),
+        ("claude-haiku-5-5", {"remove": ["max_tokens"]}, {"set": {"max_tokens": 1024}, "remove": []}),
+        ("claude-haiku-5-5", {"set": {"max_completion_tokens": 9}}, {"set": {"max_tokens": 1024}, "remove": []}),
+    ],
+)
+def test_a_higher_limit_replaces_the_planned_one(
+    model: str, planned: dict[str, Any], expected: dict[str, object]
+) -> None:
+    cases = [apply_fix(logged_case(id="a", max_tokens=5, max_tokens_field="max_tokens"), fix(**planned))]
+    suggestion = suggest_fix(model, [], cases, fix(**planned), cut_off={"a"}, default_limit=1024)
+    assert suggestion is not None
+    assert suggestion.fix is not None
+    assert suggestion.fix.model_dump() == expected

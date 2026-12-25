@@ -226,6 +226,9 @@ the change. shiftlock doesn't edit your code.
   sends a limit.
 - `run` suggests the whole change by itself if it knows the refusal, and says so when no setting helps. The
   example above is what `gpt-6-luna` needs for typical `gpt-4o` requests.
+- If your token limit cuts off answers of the new model but not of the old one, `run` suggests a higher limit.
+  Models count tokens differently: in our test, 4 of 8 one-word answers of `claude-haiku-5-5` didn't fit into a
+  limit of 5 that was enough for `gpt-4o`.
 
 It knows what we have tried on the real API. This is what OpenAI's newer models did with old Chat
 Completions requests on 25 December 2026, one short request per setting and model:
@@ -246,16 +249,17 @@ Completions requests on 25 December 2026, one short request per setting and mode
 ## Verdict rules (v1, strict)
 
 1. **no-go:** any blocking check that passed on the baseline fails on the candidate. One case is
-   enough, and so is one failed try when `samples_per_case` is above 1 (new configs use 3). If the old
-   model is gone and left no answer, a failed blocking check counts on its own.
+   enough, and so is one failed try when `samples_per_case` is above 1 (new configs use 3).
+   - A request that the candidate rejects and an answer that it cuts off at the token limit count as failed too.
+   - If the old model is gone and left no answer, a failed blocking check counts on its own.
 2. **inconclusive:**
-   - fewer than `min_cases` usable cases (default 20);
+   - fewer than `min_cases` usable cases (default 20). A case is usable if both models answered it;
    - or more than `max_error_rate` of calls failed (default 10%);
    - or nothing was compared, because no request has a format, tools or a rule and no answer is a label.
-   - Truncated and errored outputs don't count as usable.
 3. **conditional:** an advisory check regressed, cost or median latency rose by more than 20%, or a
-   request has no answer from the old model.
-4. **go:** none of the above.
+   request has no answer from one of the two models, for example because every try ended in a server error.
+4. **go:** none of the above. Every request was compared, except those that the old model rejected or cut off
+   too: there is nothing to lose, so they are only listed.
 
 Exit codes:
 - `0` go
