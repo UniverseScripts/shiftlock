@@ -139,6 +139,11 @@ If your log also has the old model's answers, import them too. shiftlock needs t
 Anthropic runs use the same file: shiftlock translates messages, tools, JSON schemas, `stop` and
 `top_p` for you. Settings with no Anthropic equivalent are named as "not tested".
 
+**JSON mode** (`"response_format": {"type": "json_object"}`) is one of those: Claude only has
+[JSON with a schema](https://platform.claude.com/docs/en/build-with-claude/structured-outputs). In our test
+(25 Dec 2026, invented requests), `claude-haiku-5-5` put 14 of 18 answers to JSON-mode requests into a code fence,
+which breaks code that parses the answer directly. With a schema, none of 84 answers had one.
+
 ## When the old model is shut down
 
 A comparison needs the old model's answers, and after its shutdown nobody can ask for them. So shiftlock keeps them.

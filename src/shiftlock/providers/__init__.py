@@ -24,4 +24,5 @@ def unsent_settings(name: str, case: TestCase) -> list[str]:
         return []
     from shiftlock.providers.anthropic_messages import TRANSLATED_SETTINGS
 
-    return sorted(set(case.settings) - TRANSLATED_SETTINGS)
+    json_mode = (case.response_format or {}).get("type") == "json_object"
+    return sorted({*case.settings, *(["JSON mode"] if json_mode else [])} - TRANSLATED_SETTINGS)

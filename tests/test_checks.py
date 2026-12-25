@@ -1,7 +1,7 @@
 from shiftlock.checks import evaluate
 from shiftlock.config import CheckConfig
 from shiftlock.domain import CaseResult, Completion, Role
-from tests.conftest import completion, schema_case, tool_call, tool_case
+from tests.conftest import SCHEMA, completion, schema_case, tool_call, tool_case
 
 
 def result(completion_value: Completion, role: Role = Role.CANDIDATE, cost: float | None = None) -> CaseResult:
@@ -53,6 +53,29 @@ def test_expected_tool_call_match() -> None:
     assert not outcomes(
         evaluate(case, result(completion(tool_calls=[tool_call("lookup_order", order_id="B-200")])), None, [])
     )["tool_call_match"]
+
+
+def test_a_tool_call_is_not_read_as_json() -> None:
+    call = tool_call("lookup_order", order_id="A")
+    for wants_json in ({"output_schema": SCHEMA}, {"response_format": {"type": "json_object"}}):
+        case = tool_case().model_copy(update=wants_json)
+        for answer in (completion(tool_calls=[call]), completion("Let me look that up.", tool_calls=[call])):
+            checks = evaluate(case, result(answer), None, [], old_labels={'{"intent": "refund"}'})
+            assert outcomes(checks) == {"answered": True, "tool_calls_valid": True}
+        assert not outcomes(evaluate(case, result(completion("Let me look that up.")), None, []))["json_valid"]
+    assert "json_valid" not in outcomes(evaluate(tool_case(), result(completion("It arrives today.")), None, []))
+
+
+def test_json_in_a_code_fence_is_named() -> None:
+    def detail(text: str) -> str:
+        name, _, passed, problem = evaluate(schema_case(), result(completion(text)), None, [])[0]
+        assert name == "json_valid" and not passed
+        return problem
+
+    for fenced in ('```json\n{"intent": "refund"}\n```', '\n```\n{\n  "intent": "refund"\n}\n```\n'):
+        assert "code fence" in detail(fenced)
+    for broken in ('```json\n{"intent": "ref\n```', 'Here you go:\n```json\n{"intent": "refund"}\n```', ""):
+        assert "code fence" not in detail(broken)
 
 
 def test_candidate_compared_to_baseline_tools_is_advisory() -> None:

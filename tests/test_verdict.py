@@ -4,7 +4,7 @@ from shiftlock.checks import evaluate_all
 from shiftlock.config import Thresholds
 from shiftlock.domain import CaseResult, Completion, Decision, Outcome, Role, TestCase, Verdict
 from shiftlock.verdict import candidate_errors, cut_off_by_candidate, decide
-from tests.conftest import completion, schema_case
+from tests.conftest import SCHEMA, completion, schema_case, tool_call, tool_case
 
 GOOD = '{"intent": "refund"}'
 BAD = "refund please"
@@ -137,6 +137,27 @@ def test_a_request_without_anything_to_compare_is_named(old: str, new: str) -> N
     assert "not compared: 1 of 31 request(s) that the old model rejected or cut off (c30)" in verdict.reasons
     assert len(verdict.reasons) == 2
     assert not any("not compared" in reason for reason in verdict_for(fine, Thresholds()).reasons)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "expected", "reason"),
+    [
+        ("call", "call", Decision.GO, "no regressions"),
+        ("call", "bad", Decision.NO_GO, "json_valid"),
+        ("good", "call", Decision.CONDITIONAL, "same_tools_as_baseline"),
+    ],
+)
+def test_a_request_with_tools_and_a_json_format(old: str, new: str, expected: Decision, reason: str) -> None:
+    answers = ANSWERS | {"call": completion(tool_calls=[tool_call("lookup_order", order_id="A")])}
+    cases = [tool_case(f"c{index}").model_copy(update={"output_schema": SCHEMA}) for index in range(2)]
+    results = [
+        CaseResult(case_id=case.id, sample=0, role=role, provider="fake", model="m", completion=answers[answer])
+        for case in cases
+        for role, answer in ((Role.BASELINE, old), (Role.CANDIDATE, new))
+    ]
+    verdict = decide(cases, results, evaluate_all(cases, results, []), Thresholds(min_cases=2), samples_per_case=1)
+    assert verdict.decision is expected
+    assert reason in verdict.reasons[0]
 
 
 def test_a_rejected_request_is_named_once() -> None:

@@ -134,6 +134,15 @@ def test_anthropic_translates_stop_and_top_p_and_names_the_rest() -> None:
     assert unsent_settings("openai", case) == []
 
 
+def test_claude_has_no_json_mode() -> None:
+    json_mode = schema_case().model_copy(update={"response_format": {"type": "json_object"}, "output_schema": None})
+    text = json_mode.model_copy(update={"response_format": {"type": "text"}})
+    assert unsent_settings("anthropic", json_mode) == ["JSON mode"]
+    assert unsent_settings("openai", json_mode) == []
+    assert unsent_settings("anthropic", text) == []
+    assert unsent_settings("anthropic", schema_case()) == []
+
+
 @pytest.mark.parametrize("adapter", [OpenAIChat, AnthropicMessages])
 def test_closing_an_adapter_closes_its_connections(adapter: type[OpenAIChat] | type[AnthropicMessages]) -> None:
     provider = adapter(SecretStr("test"))
