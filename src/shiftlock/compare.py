@@ -17,7 +17,7 @@ from shiftlock.report import new_run_id, write_run
 from shiftlock.retirements import has_ended
 from shiftlock.runner import Progress, RunOutcome, case_result, run_suite
 from shiftlock.suite import load_suite, untested_settings
-from shiftlock.verdict import decide, rejection_errors
+from shiftlock.verdict import candidate_errors, decide
 
 NO_ANSWER = Completion(api="none", latency_ms=0, outcome=Outcome.MISSING)
 
@@ -87,7 +87,15 @@ def ask(plan: Plan, progress: Progress | None = None) -> RunOutcome:
     names = {role: plan.config.target(role).provider for role in {call.role for call in plan.calls}}
     providers = {name: create_provider(name) for name in set(names.values())}
     by_role = {role: providers[name] for role, name in names.items()}
-    return asyncio.run(run_suite(plan.calls, plan.config, by_role, plan.prices, progress=progress, keep=save_answer))
+
+    async def run() -> RunOutcome:
+        try:
+            return await run_suite(plan.calls, plan.config, by_role, plan.prices, progress=progress, keep=save_answer)
+        finally:
+            for provider in providers.values():
+                await provider.close()
+
+    return asyncio.run(run())
 
 
 def compare(plan: Plan, progress: Progress | None = None) -> Comparison:
@@ -124,11 +132,11 @@ def compare(plan: Plan, progress: Progress | None = None) -> Comparison:
             check.model_copy(update={"role": Role.CANDIDATE_WITH_FIX}) if check.role is Role.CANDIDATE else check
             for check in checks_with_fix
         ]
-        errors = rejection_errors(with_fix_as_candidate(results))
+        errors = candidate_errors(with_fix_as_candidate(results))
         if suggestion := suggest_fix(config.candidate.model, errors, fixed_cases, config.fix):
-            verdict_with_fix.reasons.append(str(suggestion))
-    elif suggestion := suggest_fix(config.candidate.model, rejection_errors(as_sent), cases):
-        verdict.reasons.append(str(suggestion))
+            verdict_with_fix.reasons += suggestion.lines
+    elif suggestion := suggest_fix(config.candidate.model, candidate_errors(as_sent), cases):
+        verdict.reasons += suggestion.lines
     directory = write_run(new_run_id(), config, outcome, check_results, verdict, checks_with_fix, verdict_with_fix)
     return Comparison(directory.name, directory / "report.html", verdict.decision, outcome.cost_cap_reached)
 

@@ -1,7 +1,7 @@
 from shiftlock.checks import evaluate_all
 from shiftlock.config import Thresholds
 from shiftlock.domain import CaseResult, Completion, Decision, Outcome, Role, TestCase, Verdict
-from shiftlock.verdict import decide
+from shiftlock.verdict import candidate_errors, decide
 from tests.conftest import completion, schema_case
 
 GOOD = '{"intent": "refund"}'
@@ -102,3 +102,18 @@ def test_reason_names_the_failing_case_and_how_many_tries_failed() -> None:
     verdict = decide([case], results, evaluate_all([case], results, []), Thresholds(min_cases=1), samples_per_case=3)
     assert verdict.decision is Decision.NO_GO
     assert "c0 failed 1 of 3 tries (json_valid)" in " ".join(verdict.reasons)
+
+
+def test_only_the_new_models_errors_lead_to_a_suggested_fix() -> None:
+    failed = [
+        CaseResult(
+            case_id="c0",
+            sample=0,
+            role=role,
+            provider="fake",
+            model="m",
+            completion=Completion(api="fake", latency_ms=0, outcome=Outcome.ERROR, error=f"HTTP 500 from {role}"),
+        )
+        for role in (Role.BASELINE, Role.CANDIDATE)
+    ]
+    assert candidate_errors(failed) == [f"HTTP 500 from {Role.CANDIDATE}"]

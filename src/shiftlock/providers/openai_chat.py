@@ -17,6 +17,9 @@ class OpenAIChat:
             api_key=api_key.get_secret_value(), base_url=base_url, max_retries=0, timeout=120
         )
 
+    async def close(self) -> None:
+        await self._client.close()
+
     async def complete(self, case: TestCase, model: str, max_tokens: int) -> Completion:
         request: dict[str, Any] = {
             "model": model,

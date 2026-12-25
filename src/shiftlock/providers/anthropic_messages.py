@@ -29,6 +29,9 @@ class AnthropicMessages:
             timeout=120,
         )
 
+    async def close(self) -> None:
+        await self._client.close()
+
     async def complete(self, case: TestCase, model: str, max_tokens: int) -> Completion:
         system, messages = translate_messages(case.messages)
         request: dict[str, Any] = {"model": model, "messages": messages, "max_tokens": case.max_tokens or max_tokens}

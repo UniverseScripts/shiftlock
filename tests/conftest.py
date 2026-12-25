@@ -24,6 +24,10 @@ class FakeProvider:
     def __init__(self, responder: Responder):
         self.responder = responder
         self.calls: list[tuple[str, str]] = []
+        self.closed = 0
+
+    async def close(self) -> None:
+        self.closed += 1
 
     async def complete(self, case: TestCase, model: str, max_tokens: int) -> Completion:
         self.calls.append((case.id, model))
