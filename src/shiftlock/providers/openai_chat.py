@@ -6,7 +6,7 @@ from pydantic import SecretStr
 
 from shiftlock.domain import Completion, TestCase
 from shiftlock.importers.openai_jsonl import to_completion
-from shiftlock.providers.base import TIMEOUT, provider_error
+from shiftlock.providers.base import TIMEOUT, connection_error, status_error
 
 
 class OpenAIChat:
@@ -41,8 +41,8 @@ class OpenAIChat:
         try:
             response = await self._client.chat.completions.create(**request)
         except openai.APIStatusError as error:
-            raise provider_error(error.message, error.status_code, error.response.headers.get("retry-after")) from None
+            raise status_error(error) from None
         except openai.APIConnectionError as error:
-            raise provider_error(str(error), None, None) from None
+            raise connection_error(error) from None
         latency_ms = round((time.perf_counter() - started) * 1000)
         return to_completion(response.model_dump(warnings=False), latency_ms)

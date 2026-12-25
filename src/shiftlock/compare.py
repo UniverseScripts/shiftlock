@@ -2,12 +2,24 @@
 
 import asyncio
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 
-from shiftlock.answers import fingerprint, is_the_logged_model, load_answers, logged_answer, save_answer
+from shiftlock.answers import ANSWERS, fingerprint, is_the_logged_model, load_answers, logged_answer, save_answer
 from shiftlock.checks import SCHEMA_READABLE, accept_usual_cut_offs, check_name, evaluate_all, unread_answers
 from shiftlock.config import Config
-from shiftlock.domain import CaseResult, CheckResult, Completion, Decision, Outcome, Role, Source, TestCase, Verdict
+from shiftlock.domain import (
+    CaseResult,
+    CheckResult,
+    Completion,
+    Decision,
+    Outcome,
+    Role,
+    Source,
+    TestCase,
+    Verdict,
+    is_rejection,
+)
 from shiftlock.errors import ConfigError
 from shiftlock.estimate import UNKNOWN_COST, Call, Estimate, estimate_run, planned_calls
 from shiftlock.fix import apply_fix_to_suite, suggest_fix
@@ -74,20 +86,23 @@ class Comparison:
     cost_cap_reached: bool
 
 
-def make_plan(config: Config) -> Plan:
+def make_plan(config: Config, old_is_gone: bool = False) -> Plan:
+    """`old_is_gone`: the provider has just said so. Otherwise our list of shutdown dates decides."""
     cases = load_suite(config.suite)
     fixed_cases = apply_fix_to_suite(cases, config.fix) if config.fix else []
     prices = load_prices(config.prices)
     answers = load_answers(config.baseline)
     old = config.baseline
     # A cost limit needs a price for every call, and nobody publishes one for a model that has ended.
-    old_is_gone = has_ended(old.model) and find_price(prices, old.provider, old.model) is None
+    old_is_gone = old_is_gone or (has_ended(old.model) and find_price(prices, old.provider, old.model) is None)
     calls: list[Call] = []
     known: list[CaseResult] = []
     for call in planned_calls(cases, fixed_cases, config.samples_per_case):
         saved = answers.get(fingerprint(call.case), []) if call.role is Role.BASELINE else []
-        if call.sample < len(saved):
-            known.append(case_result(call, saved[call.sample], config, prices, Source.SAVED))
+        answer = saved[call.sample] if call.sample < len(saved) else None
+        # As long as the old model runs, it is asked again for what it refused: that can have been the account's fault.
+        if answer and (old_is_gone or not is_rejection(answer)):
+            known.append(case_result(call, answer, config, prices, Source.SAVED))
         elif call.role is Role.BASELINE and old_is_gone:
             known.append(without_asking(call, config, prices))
         elif problem := unsendable(config.target(call.role).provider, call.case):
@@ -115,10 +130,11 @@ def ask(plan: Plan, progress: Progress | None = None) -> RunOutcome:
     names = {role: plan.config.target(role).provider for role in {call.role for call in plan.calls}}
     providers = {name: create_provider(name) for name in set(names.values())}
     by_role = {role: providers[name] for role, name in names.items()}
+    save = partial(save_answer, ANSWERS / f"{new_run_id()}.jsonl")
 
     async def run() -> RunOutcome:
         try:
-            return await run_suite(plan.calls, config, by_role, plan.prices, progress=progress, keep=save_answer)
+            return await run_suite(plan.calls, config, by_role, plan.prices, progress=progress, keep=save)
         finally:
             for provider in providers.values():
                 await provider.close()
@@ -140,9 +156,9 @@ def compare(plan: Plan, progress: Progress | None = None) -> Comparison:
     if outcome.shut_down:
         answered = {(result.case_id, result.sample) for result in results if result.role is Role.BASELINE}
         results += [
-            without_asking(call, config, plan.prices)
-            for call in plan.calls
-            if call.role is Role.BASELINE and (call.case.id, call.sample) not in answered
+            result
+            for result in make_plan(config, old_is_gone=True).known
+            if result.role is Role.BASELINE and (result.case_id, result.sample) not in answered
         ]
     results.sort(key=lambda result: (result.case_id, result.sample, result.role.value))
     run_id = new_run_id()

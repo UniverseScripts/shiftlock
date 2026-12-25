@@ -5,16 +5,17 @@ import json
 import re
 from collections import defaultdict
 from datetime import UTC, datetime
+from pathlib import Path
 
 from pydantic import BaseModel, ValidationError
 
 from shiftlock.config import ModelTarget
-from shiftlock.domain import REJECTED_REQUEST_CODES, CaseResult, Completion, Outcome, TestCase
+from shiftlock.domain import CaseResult, Completion, Outcome, TestCase, is_rejection
 from shiftlock.errors import ConfigError
 from shiftlock.retirements import has_ended
 from shiftlock.security import WORKSPACE, append_private_line
 
-ANSWERS = WORKSPACE / "answers.jsonl"
+ANSWERS = WORKSPACE / "answers"  # one file per run, because two runs at the same time would damage a shared one
 REQUEST_FIELDS = {
     "messages",
     "tools",
@@ -42,13 +43,13 @@ def fingerprint(case: TestCase) -> str:
 
 
 def is_answer(completion: Completion) -> bool:
-    """A refused request counts: the old model refuses it every time. A passing error or half a reply doesn't."""
+    """A refused request counts: such a request never worked. A passing error or half a reply doesn't."""
     if completion.outcome is Outcome.ERROR:
-        return completion.status_code in REJECTED_REQUEST_CODES
+        return is_rejection(completion)
     return completion.outcome is not Outcome.TRUNCATED
 
 
-def save_answer(case: TestCase, result: CaseResult) -> None:
+def save_answer(file: Path, case: TestCase, result: CaseResult) -> None:
     if is_answer(result.completion):
         answer = SavedAnswer(
             provider=result.provider,
@@ -57,24 +58,24 @@ def save_answer(case: TestCase, result: CaseResult) -> None:
             saved_at=datetime.now(UTC),
             completion=result.completion,
         )
-        append_private_line(ANSWERS, answer.model_dump_json())
+        append_private_line(file, answer.model_dump_json())
 
 
 def load_answers(target: ModelTarget) -> dict[str, list[Completion]]:
-    """The saved answers of this model, by the fingerprint of the request."""
+    """The saved answers of this model, by the fingerprint of the request. A refusal only counts without any answer."""
     answers: dict[str, list[Completion]] = defaultdict(list)
-    # Not splitlines(): an answer can hold characters such as U+2028, which splitlines() takes for a line end.
-    lines = ANSWERS.read_text(encoding="utf-8").split("\n") if ANSWERS.exists() else []
-    for number, line in enumerate(lines, start=1):
-        if not line:
-            continue
-        try:
-            answer = SavedAnswer.model_validate_json(line)
-        except ValidationError:
-            raise ConfigError(f"{ANSWERS}: line {number} is damaged. Delete that line and keep the others.") from None
-        if (answer.provider, answer.model) == (target.provider, target.model):
-            answers[answer.request].append(answer.completion)
-    return answers
+    for file in sorted(ANSWERS.glob("*.jsonl")):
+        # Not splitlines(): an answer can hold characters such as U+2028, which splitlines() takes for a line end.
+        for number, line in enumerate(file.read_text(encoding="utf-8").split("\n"), start=1):
+            if not line:
+                continue
+            try:
+                answer = SavedAnswer.model_validate_json(line)
+            except ValidationError:
+                raise ConfigError(f"{file}: line {number} is damaged. Delete that line and keep the others.") from None
+            if (answer.provider, answer.model) == (target.provider, target.model):
+                answers[answer.request].append(answer.completion)
+    return {request: [one for one in given if not is_rejection(one)] or given for request, given in answers.items()}
 
 
 def is_the_logged_model(case: TestCase, model: str) -> bool:

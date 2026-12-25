@@ -11,7 +11,7 @@ from pydantic import SecretStr
 from shiftlock.domain import Completion, Outcome, TestCase, ToolCall
 from shiftlock.errors import UntranslatableError
 from shiftlock.importers.openai_jsonl import parse_call
-from shiftlock.providers.base import TIMEOUT, provider_error
+from shiftlock.providers.base import TIMEOUT, connection_error, status_error
 
 # SDK 2.x defaults to 2026-10-21, which rejects temperature on every model; replay logs as production sends them.
 API_VERSION = "2023-06-01"
@@ -44,9 +44,9 @@ class AnthropicMessages:
         try:
             response = await self._client.messages.create(**request)
         except anthropic.APIStatusError as error:
-            raise provider_error(error.message, error.status_code, error.response.headers.get("retry-after")) from None
+            raise status_error(error) from None
         except anthropic.APIConnectionError as error:
-            raise provider_error(str(error), None, None) from None
+            raise connection_error(error) from None
         latency_ms = round((time.perf_counter() - started) * 1000)
 
         texts = [block.text for block in response.content if block.type == "text"]

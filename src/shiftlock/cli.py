@@ -16,7 +16,7 @@ from shiftlock.answers import ANSWERS, is_answer, logged_answer
 from shiftlock.assistant import assistant_server
 from shiftlock.compare import ask, compare, make_plan, plan_to_save
 from shiftlock.config import CONFIG_FILE, MAP_FILE, TEMPLATE, load_config
-from shiftlock.domain import Decision
+from shiftlock.domain import Decision, is_rejection
 from shiftlock.errors import ConfigError, ExitCode, ShiftlockError, SuiteImportError
 from shiftlock.health import compare_records, days_of_change, field_names, is_wanted
 from shiftlock.importers.openai_jsonl import import_openai_jsonl
@@ -25,7 +25,14 @@ from shiftlock.report import load_decision
 from shiftlock.retirements import replacements
 from shiftlock.saved_data import read_tables
 from shiftlock.scan import find_models, provider_for, scan_path
-from shiftlock.security import API_KEY_VARIABLES, configure_logging, ensure_workspace, redact, write_private_file
+from shiftlock.security import (
+    API_KEY_VARIABLES,
+    WORKSPACE,
+    configure_logging,
+    ensure_workspace,
+    redact,
+    write_private_file,
+)
 from shiftlock.suite import save_suite, untested_settings
 from shiftlock.summary import (
     ACT_ON,
@@ -107,7 +114,7 @@ def map_steps() -> None:
     typer.echo(map_summary(checked))
     if checked.problems:
         raise typer.Exit(ExitCode.NO_GO)
-    picture = ensure_workspace() / "map.html"
+    picture = WORKSPACE / "map.html"
     write_private_file(picture, map_picture(checked))
     typer.echo(f"Picture: {picture}")
 
@@ -221,7 +228,6 @@ def import_suite(
             f"nothing is left to import: every case in {file} looks like it contains emails or phone numbers. "
             "`--personal-data keep` imports them anyway."
         )
-    ensure_workspace()
     path = save_suite(cases, name)
     dropped = len(result.cases) - len(cases)
     left_out = f", {dropped} left out because of emails or phone numbers" if dropped else ""
@@ -263,16 +269,20 @@ def save(
         raise typer.Exit(ExitCode.GO)
 
     outcome = ask(plan)
-    left = len(plan_to_save(config).calls)
-    typer.echo(f"Saved {len(plan.calls) - left} answer(s) from {model} in {ANSWERS}.")
-    if not left:
-        typer.echo("Keep that file: after the shutdown nobody can make it again.")
-        return
-    incomplete = [result.completion for result in outcome.results if not is_answer(result.completion)]
-    why = outcome.shut_down or outcome.stopped
-    why = why or next((item.error or "cut off at the token limit" for item in incomplete), "no answer")
-    typer.echo(f"{left} answer(s) are missing: {why}")
-    raise typer.Exit(ExitCode.COST_CAP if outcome.cost_cap_reached else ExitCode.INCONCLUSIVE)
+    in_total = plan_to_save(config).saved_answers
+    refused = [result.completion for result in outcome.results if is_rejection(result.completion)]
+    left = len(plan.calls) + plan.saved_answers - in_total - len(refused)
+    typer.echo(f"Saved {in_total - plan.saved_answers} answer(s) from {model} in {ANSWERS}.")
+    if refused:
+        typer.echo(f"{model} refused {len(refused)} call(s): {refused[0].error}")
+    if left:
+        incomplete = [result.completion for result in outcome.results if not is_answer(result.completion)]
+        why = outcome.shut_down or outcome.stopped
+        why = why or next((item.error or "cut off at the token limit" for item in incomplete), "no answer")
+        typer.echo(f"{left} answer(s) are missing: {why}")
+    if left or not in_total:
+        raise typer.Exit(ExitCode.COST_CAP if outcome.cost_cap_reached else ExitCode.INCONCLUSIVE)
+    typer.echo("Keep that folder: after the shutdown nobody can make it again.")
 
 
 @app.command()

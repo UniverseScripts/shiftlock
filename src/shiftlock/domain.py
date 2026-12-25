@@ -81,6 +81,11 @@ class Completion(Storable):
     attempts: int = 1
 
 
+def is_rejection(answer: Completion) -> bool:
+    """The API calls the request invalid, e.g. because of a removed parameter. It will do so every time."""
+    return answer.status_code in REJECTED_REQUEST_CODES
+
+
 class TestCase(Storable):
     __test__ = False
 

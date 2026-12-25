@@ -21,6 +21,7 @@ SECRET_PATTERNS = [
 QUIET_LOGGERS = ("httpx2", "httpcore2", "httpx", "httpcore", "openai", "anthropic")
 
 WORKSPACE = Path(".shiftlock")
+GITIGNORE = WORKSPACE / ".gitignore"
 
 
 def redact(text: str) -> str:
@@ -78,8 +79,15 @@ def clean(text: str) -> str:
     return "".join(character if character.isprintable() else "?" for character in text)
 
 
-def write_private_file(path: Path, content: str) -> None:
+def make_room_for(path: Path) -> None:
+    """The first file in .shiftlock/ brings the .gitignore for all of them, whichever command writes it."""
+    if WORKSPACE in path.parents and path != GITIGNORE:
+        ensure_workspace()
     make_private_directory(path.parent)
+
+
+def write_private_file(path: Path, content: str) -> None:
+    make_room_for(path)
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as file:
         file.write(content)
@@ -87,15 +95,13 @@ def write_private_file(path: Path, content: str) -> None:
 
 
 def append_private_line(path: Path, line: str) -> None:
-    make_private_directory(path.parent)
+    make_room_for(path)
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     with os.fdopen(descriptor, "a", encoding="utf-8", newline="\n") as file:
         file.write(line + "\n")
 
 
-def ensure_workspace(root: Path = WORKSPACE) -> Path:
-    make_private_directory(root)
-    ignore_file = root / ".gitignore"
-    if not ignore_file.exists():
-        write_private_file(ignore_file, "*\n")
-    return root
+def ensure_workspace() -> None:
+    make_private_directory(WORKSPACE)
+    if not GITIGNORE.exists():
+        write_private_file(GITIGNORE, "*\n")

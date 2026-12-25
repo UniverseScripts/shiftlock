@@ -12,6 +12,7 @@ from shiftlock.config import load_config
 from shiftlock.domain import Completion, Decision, Outcome, TestCase
 from shiftlock.errors import ExitCode, MissingKeyError, ProviderError
 from shiftlock.runner import Progress
+from shiftlock.security import write_private_file
 from shiftlock.suite import load_suite, save_suite
 from tests.conftest import LOOKUP_TOOL, SCHEMA, FakeProvider, completion, tool_call
 
@@ -82,6 +83,10 @@ def report(result: Result) -> Path:
     return Path(result.output.split("Report: ")[1].strip())
 
 
+def saved_lines() -> list[str]:
+    return [line for file in ANSWERS.glob("*.jsonl") for line in file.read_text(encoding="utf-8").splitlines()]
+
+
 def regressions(result: Result) -> list[str]:
     decision = json.loads((report(result).parent / "decision.json").read_text(encoding="utf-8"))
     found: list[str] = decision["verdict"]["regressions"]
@@ -108,6 +113,35 @@ def test_save_names_the_cost_and_asks_first(models: Models) -> None:
     assert models.asked() == [] and not ANSWERS.exists()
 
 
+def test_every_run_saves_into_a_file_of_its_own(models: Models) -> None:
+    """Two runs at the same time would damage a file that they share."""
+    save_suite([request("a")], "default")
+    invoke("save", "--yes")
+    save_suite([request("a"), request("b")], "default")
+    invoke("save", "--yes")
+    assert len(list(ANSWERS.glob("*.jsonl"))) == 2 and len(saved_lines()) == 4
+    models.calls.clear()
+    assert invoke("run", "--yes").exit_code == ExitCode.GO
+    assert models.asked() == ["new-model"] * 4  # the answers of both files count
+
+
+@pytest.mark.parametrize("command", ["save", "run"])
+def test_the_first_file_brings_the_gitignore(models: Models, command: str) -> None:
+    """In a fresh clone there may only be the test cases, which somebody added to Git on purpose."""
+    ignored = Path(".shiftlock/.gitignore")
+    ignored.unlink()
+    invoke(command, "--yes")
+    assert ignored.read_text(encoding="utf-8") == "*\n"
+    ignored.write_text("answers/\n", encoding="utf-8")
+    invoke("run", "--yes")
+    assert ignored.read_text(encoding="utf-8") == "answers/\n"  # the user's own stays
+
+
+def test_only_shiftlocks_own_folder_gets_a_gitignore(workspace: Path) -> None:
+    write_private_file(Path("evals/cases.jsonl"), "")
+    assert sorted(path.name for path in workspace.rglob("*")) == ["cases.jsonl", "evals"]
+
+
 def test_save_reports_requests_without_an_answer(models: Models) -> None:
     models.old = refusal(SHUT_DOWN, 404)
     result = invoke("save", "--yes")
@@ -123,8 +157,7 @@ def test_a_second_run_asks_only_the_new_model(models: Models) -> None:
     second = invoke("run", "--yes")
     assert second.exit_code == ExitCode.GO, second.output
     assert models.asked() == ["new-model"] * 4
-    saved = [json.loads(line)["model"] for line in ANSWERS.read_text(encoding="utf-8").splitlines()]
-    assert saved == ["base-model"] * 4
+    assert [json.loads(line)["model"] for line in saved_lines()] == ["base-model"] * 4
 
 
 def test_only_a_changed_request_is_asked_again(models: Models) -> None:
@@ -237,14 +270,15 @@ def test_a_stopped_run_keeps_the_answers_it_paid_for(models: Models) -> None:
     models.responder = stop_after_the_first
     result = compare.compare(compare.make_plan(load_config()), progress)
     assert result.decision is Decision.INCONCLUSIVE and models.asked() == ["base-model"]
-    assert len(ANSWERS.read_text(encoding="utf-8").splitlines()) == 1
+    assert len(saved_lines()) == 1
 
 
 def test_a_damaged_file_is_named(models: Models) -> None:
     invoke("save", "--yes")
-    ANSWERS.write_text("{broken\n", encoding="utf-8")
+    [file] = ANSWERS.glob("*.jsonl")
+    file.write_text(file.read_text(encoding="utf-8") + "{broken\n", encoding="utf-8")
     result = invoke("run", "--yes")
-    assert "answers.jsonl" in str(result.exception)
+    assert f"{file}: line 5 is damaged" in str(result.exception)
 
 
 def test_line_separators_inside_a_message_survive(models: Models) -> None:
@@ -273,6 +307,17 @@ def test_a_part_without_an_old_answer_does_not_hide_the_rest(models: Models) -> 
     assert "base-model's answers: 2 saved earlier, 2 missing" in result.output
     assert "1 of 2 request(s) have no answer from the old model" in result.output
     assert "cost up" in result.output  # still compared for the request that has both answers
+
+
+def test_after_the_shutdown_every_answer_is_there_once(models: Models) -> None:
+    audio = {"type": "input_audio", "input_audio": {"data": "AAAA", "format": "wav"}}
+    save_suite([request("a"), request("b", messages=[{"role": "user", "content": [audio]}])], "default")
+    config = CONFIG.replace("candidate: {provider: openai", "candidate: {provider: anthropic")
+    Path("shiftlock.yaml").write_text(config, encoding="utf-8")  # Claude can't get the second request at all
+    models.old = refusal(SHUT_DOWN, 404)
+    lines = (report(invoke("run", "--yes")).parent / "raw.jsonl").read_text(encoding="utf-8").splitlines()
+    there = [(line["role"], line["case_id"], line["sample"]) for line in map(json.loads, lines)]
+    assert len(there) == len(set(there)) == 8
 
 
 def test_the_retest_with_a_fix_uses_the_saved_answers_too(models: Models) -> None:
@@ -304,6 +349,19 @@ def test_shiftlocks_own_limit_does_not_make_the_answers_useless(models: Models) 
     invoke("save", "--yes")
     Path("shiftlock.yaml").write_text(CONFIG + "max_tokens: 4000\n", encoding="utf-8")
     assert "already saved" in invoke("save", "--yes").output
+
+
+def test_requests_that_the_old_model_refuses_are_no_failure(models: Models) -> None:
+    models.responder = lambda case, model: (
+        refusal("HTTP 400: Unsupported parameter", 400) if case.id == "a" else completion(GOOD)
+    )
+    result = invoke("save", "--yes")
+    assert result.exit_code == ExitCode.GO, result.output
+    assert "Saved 2 answer(s) from base-model" in result.output
+    assert "base-model refused 2 call(s): HTTP 400: Unsupported parameter" in result.output
+    models.calls.clear()
+    assert invoke("save", "--yes").exit_code == ExitCode.GO
+    assert models.calls == [("a", "base-model")] * 2  # as long as it runs, it has the last word
 
 
 def test_half_an_answer_is_not_saved(models: Models) -> None:

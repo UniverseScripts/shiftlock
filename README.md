@@ -163,15 +163,16 @@ which breaks code that parses the answer directly. With a schema, none of 84 ans
 
 A comparison needs the old model's answers, and after its shutdown nobody can ask for them. So shiftlock keeps them.
 
-- **`shiftlock run` saves every answer of the old model** in `.shiftlock/answers.jsonl` and uses it again later. A
-  second run calls only the new model, so it also costs less.
+- **`shiftlock run` saves every answer of the old model** in `.shiftlock/answers/` and uses it again later. A second
+  run calls only the new model, so it also costs less.
 - **`shiftlock save` asks only the old model.** Use it when the shutdown is close and you can't test yet.
-- **Keep that file.** Git ignores it, because it holds your data, and after the shutdown it can't be made again.
+- **Keep that folder.** Git ignores it, because it holds your data, and after the shutdown it can't be made again.
 - **No saved answers?** Then shiftlock takes them from your log (see [Input](#input)).
 - **No old answer at all?** The format and your own rules are still checked, so a broken request is still a
   **no-go**. But the verdict is **conditional** at best, because there is nothing to compare with.
 
-A request that you change counts as a new one. To ask the old model again for all of them, delete the file.
+A request that you change counts as a new one. To ask the old model again for all of them, delete the folder. A request
+that the old model refused is asked again in every run, as long as the model still answers.
 
 ## Is your AI step still working?
 
@@ -327,7 +328,8 @@ You use your own keys, so every run spends credit on your provider account.
   Only a try that was turned away before the model started (HTTP 429 or 529) counts as free.
 - **Pictures** count at the highest number of tokens in the provider's guide. Nobody can tell beforehand what a request
   with a file, audio, web search or predicted output costs, so a run with one shows "unknown" and can't have a limit.
-- **Ctrl+C stops a run.** You get a verdict on the answers until then, and it says what wasn't tested.
+- **Ctrl+C stops a run.** You get a verdict on the answers until then, and it says what wasn't tested. A run also stops
+  when the provider turns your account away: your credit is used up, a spend limit is reached, or your key doesn't work.
 - **Prices** come from `src/shiftlock/data/prices.yaml`, which is maintained by hand. Every entry has a source and the
   date when it was checked. Higher rates for long prompts and for writing to a cache are counted, discounts aren't.
 - If a model isn't listed, cost shows as "unknown" rather than being guessed, and a run with a cost limit doesn't
