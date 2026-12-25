@@ -77,6 +77,8 @@ def test_refuses_to_search_a_whole_computer(helper: Assistant, monkeypatch: pyte
     monkeypatch.setattr(Path, "home", lambda: here)
     with pytest.raises(ConfigError, match="--project"):
         helper.find_retiring_models()
+    with pytest.raises(ConfigError, match="--project"):
+        helper.check_ai_map()
     assert not searched
 
 

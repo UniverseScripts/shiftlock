@@ -23,6 +23,7 @@ export ANTHROPIC_WORKSPACE_ID=...  # only if your key isn't scoped to a workspac
 shiftlock run                    # asks before spending, then prints the verdict
 shiftlock report                 # show the latest verdict again
 shiftlock save                   # no time to test yet? keep the old model's answers before it is gone
+shiftlock map                    # what depends on each model; your coding assistant draws it
 shiftlock health data/           # the model is gone already? find out if your app broke without an error
 ```
 
@@ -81,6 +82,7 @@ env_vars = ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]
 | Tool | What it does | Cost |
 |---|---|---|
 | `find_retiring_models` | Lists your models, their shutdown dates and every place in the code | Free |
+| `check_ai_map` | Tells the assistant how to map what depends on your models, then checks every line of the map | Free |
 | `estimate_check` | Shows the number of calls and the worst-case cost | Free |
 | `run_check` | Runs the comparison, gives the verdict and keeps the old model's answers | Your API credit, up to the amount you agree to |
 | `get_check`, `stop_check` | Shows the result or the progress, or stops a running check | Free |
@@ -92,6 +94,30 @@ env_vars = ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]
 - Set your API key in the shell that starts the assistant, and never paste it into the chat.
 - Closing the assistant ends a running check.
 - ChatGPT on the web can't start a program on your computer, so it can't use this.
+
+## See what depends on a model
+
+`shiftlock map` shows what a changed or failed answer would hit:
+
+```text
+Sorts support tickets (app/triage.py:10)
+  Model: gpt-4o (app/config.py:1), ends on 2027-01-14 (20 days left); the provider names gpt-6-luna
+  If the call fails: the app carries on without an error and files every ticket as normal (app/triage.py:13)
+  priority (app/triage.py:4), saved as ticket_priority
+    app/queue.py:2  decides which ticket comes first
+    app/queue.py:6  saved with the ticket
+```
+
+Following a value through your code takes reading, so your coding assistant does that part:
+
+1. Run `shiftlock map` and give the instructions that it prints to your assistant. If you connected shiftlock to it, just
+   ask: "Map what depends on our AI models."
+2. The assistant writes `shiftlock-map.yaml`, a small file that you can read, correct and commit.
+3. Run `shiftlock map` again. It looks up every line that the map names, refuses the ones that are wrong, and adds the
+   shutdown dates. It also draws the map as `.shiftlock/map.html`.
+
+It exits with 0 if every line is right and with 1 if one is wrong. shiftlock checks that the lines exist and hold the words
+that the map gives, not whether the assistant explained them well. Read the map before you rely on it.
 
 ## Input
 
@@ -142,15 +168,16 @@ Around 2026-12-11, the day on which gpt-5-mini ended:
   summary: empty in 0% -> 63%
 
 A new version of your app can do this too. Look at a few records from before and after that day.
-If your model doesn't write that field, name the ones it writes with --field.
+If your model doesn't write that field, name the ones it writes with --field, or let your coding assistant map them: shiftlock map
 ```
 
 - **The data:** a JSON, JSONL or CSV file, or a folder of them, such as an export from your database. Each record needs
   a date, or each file a date in its name. It takes at least 14 records from before that day and 14 from after it.
 - **The day** comes from the models in your code and in `shiftlock.yaml` that have been shut down. You can also name the
   old model (`--model gpt-5-mini`) or the day of any other change (`--since 2026-12-11`).
-- **The fields:** name the ones that your model writes, such as `--field category --field summary`. Otherwise every field
-  is compared, and one that has nothing to do with your model can cause a false alarm.
+- **The fields:** if the folder has a [map](#see-what-depends-on-a-model), only the fields on it are compared. You can also
+  name them, such as `--field category --field summary`. Otherwise every field is compared, and one that has nothing to
+  do with your model can cause a false alarm.
 - **An alarm** (exit code 1) means that a field went empty, one value took over, or nearly all labels or texts are new or
   repeat. Smaller changes are shown without an alarm (0). 3 means too few records.
 - **What it can't tell you:** whether the texts are still good, and whether the model or a new version of your app

@@ -88,7 +88,7 @@ def test_template_texts_instead_of_new_ones_are_found() -> None:
 
 def test_an_alarm_says_how_to_leave_out_fields_that_the_model_does_not_write() -> None:
     records = saved(good, lambda number: good(number) | {"summary": ""})
-    advice = "If your model doesn't write that field, name the ones it writes with --field."
+    advice = "If your model doesn't write that field, name the ones it writes with --field"
     assert advice in " ".join(check(records).output.split())
     chosen = check(records, "--since", str(CHANGE), "--field", "summary")
     assert chosen.exit_code == ExitCode.NO_GO, chosen.output

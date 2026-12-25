@@ -9,6 +9,7 @@ from shiftlock.errors import ConfigError
 from shiftlock.importers.openai_jsonl import UNREPLAYABLE
 
 CONFIG_FILE = Path("shiftlock.yaml")
+MAP_FILE = Path("shiftlock-map.yaml")
 
 ProviderName = Literal["openai", "anthropic"]
 CheckKind = Literal["contains", "not_contains", "regex", "max_latency_ms", "max_cost_usd"]
@@ -114,8 +115,12 @@ checks: []
 def load_config(path: Path = CONFIG_FILE) -> Config:
     if not path.exists():
         raise ConfigError(f"{path} not found. Run `shiftlock init` first.")
+    return load_yaml(path, Config)
+
+
+def load_yaml[Content: BaseModel](path: Path, content: type[Content]) -> Content:
     try:
-        return Config.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+        return content.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")) or {})
     except yaml.YAMLError as error:
         raise ConfigError(f"{path} is not valid YAML: {error}") from error
     except ValidationError as error:

@@ -3,12 +3,14 @@
 from datetime import date
 from typing import Any
 
+from shiftlock.ai_map import CheckedMap, OnError, Step
 from shiftlock.compare import Plan
+from shiftlock.config import MAP_FILE
 from shiftlock.health import MIN_RECORDS, WINDOW, Change, Comparison, Kind
-from shiftlock.report import TITLE_AS_SENT, old_answers, title_with_fix
+from shiftlock.report import TITLE_AS_SENT, old_answers, render, title_with_fix
 from shiftlock.retirements import load_retirements
 from shiftlock.scan import Found, Scan, Status
-from shiftlock.security import API_KEY_VARIABLES
+from shiftlock.security import API_KEY_VARIABLES, clean
 
 SCAN_HEADINGS = {
     Status.ENDED: "Already shut down (these calls fail)",
@@ -18,6 +20,7 @@ SCAN_HEADINGS = {
     Status.OK: "No announced shutdown within {days} days",
 }
 ACT_ON = {Status.ENDED, Status.REROUTED, Status.ENDING}
+ON_THE_MAP = {Status.ENDED: "ended", Status.REROUTED: "ended", Status.ENDING: "ending"}
 NAMES_SHOWN = 5
 LIST_IS_OLD_AFTER_DAYS = 60
 MAX_VALUE = 40
@@ -56,6 +59,82 @@ def scan_summary(result: Scan, models: list[Found], today: date, days: int, plac
     if to_test:
         lines.append(f"Next: shiftlock init --from {to_test.model}")
     return "\n".join(lines)
+
+
+def map_summary(checked: CheckedMap) -> str:
+    steps, lines = checked.ai_map.steps, len(list(checked.ai_map.places()))
+    if checked.problems:
+        verb = "is" if len(checked.problems) == 1 else "are"
+        wrong = f"{len(checked.problems)} of {lines} lines in {MAP_FILE} {verb} wrong:"
+        fix = "Correct the map, or let your coding assistant do it, and run this again."
+        return "\n".join([wrong, *(f"  {problem}" for problem in checked.problems), fix])
+
+    fields = [item for step in steps for item in step.fields]
+    uses = sum(len(item.uses) for item in fields)
+    counts = [count(len(steps), "AI step"), count(len(fields), "field"), count(uses, "use")]
+    text = [f"{', '.join(counts)}. All {lines} lines that the map names are in the code."]
+    if checked.moved:
+        moved = "1 line has" if len(checked.moved) == 1 else f"{len(checked.moved)} lines have"
+        text.append(
+            f"{moved} moved ({shorten(checked.moved)}). You see the nearest line with the same word; "
+            "let your coding assistant update the map."
+        )
+    for step, model in zip(steps, checked.models, strict=True):
+        text.append(f"\n{step.name} ({checked.place(step.call)})")
+        text.append(f"  Model: {step.model} ({checked.place(step.model_at, step.model)}){shutdown(model)}")
+        text.append(f"  If the call fails: {on_error(checked, step)}")
+        for item in step.fields:
+            asked = f" ({checked.place(item.asked_at, item.name)})" if item.asked_at else ""
+            text.append(f"  {item.name}{asked}{f', saved as {item.saved_as}' if item.saved_as else ''}")
+            text += [f"    {checked.place(use.at, item.name)}  {use.effect}" for use in item.uses]
+            if not item.uses:
+                text.append("    nothing uses it")
+    if checked.not_on_the_map:
+        names = [f"{item.model} ({item.places[0]})" for item in checked.not_on_the_map]
+        text.append(f"\nAlso in your code, but on no step: {shorten(names)}")
+    text.append(
+        "\nshiftlock checked that these lines exist and hold those words, not whether the explanations are right."
+    )
+    return "\n".join(text)
+
+
+def count(number: int, thing: str) -> str:
+    return f"{number} {thing}{'' if number == 1 else 's'}"
+
+
+def shutdown(model: Found) -> str:
+    instead = f"; the provider names {model.replacement}" if model.replacement else ""
+    match model.status:
+        case Status.ENDED:
+            return f", shut down{f' on {model.date}' if model.date else ''}{instead}"
+        case Status.REROUTED:
+            return f", answered by another model{f' since {model.date}' if model.date else ''}{instead}"
+        case Status.ENDING:
+            return f", ends on {model.date} ({model.days_left} days left){instead}"
+        case Status.UNKNOWN:
+            return f", on {model.provider}, which sets its own dates"
+        case _:
+            return ""
+
+
+def on_error(checked: CheckedMap, step: Step) -> str:
+    if not isinstance(step.on_error, OnError):
+        return "nothing catches the error"
+    quiet = "the app carries on without an error and " if step.on_error.quiet else ""
+    return f"{quiet}{step.on_error.effect} ({checked.place(step.on_error.at)})"
+
+
+def map_picture(checked: CheckedMap) -> str:
+    steps = [
+        {
+            "step": step,
+            "state": ON_THE_MAP.get(model.status, "ok"),
+            "shutdown": shutdown(model).removeprefix(", "),
+            "on_error": on_error(checked, step),
+        }
+        for step, model in zip(checked.ai_map.steps, checked.models, strict=True)
+    ]
+    return render("map.html.j2", steps=steps, place=checked.place)
 
 
 def estimate_summary(plan: Plan) -> str:
@@ -143,7 +222,10 @@ def health_summary(comparisons: list[Comparison], models: list[str], skipped: li
             "\nA new version of your app can do this too. Look at a few records from before and after that day."
         )
         if not chosen:
-            lines.append("If your model doesn't write that field, name the ones it writes with --field.")
+            lines.append(
+                "If your model doesn't write that field, name the ones it writes with --field, or let your coding "
+                "assistant map them: shiftlock map"
+            )
     else:
         lines.append("\nshiftlock looks for fields that go empty and values that take over. It doesn't read the texts.")
     if skipped:
@@ -173,8 +255,3 @@ def describe(change: Change) -> str:
 def cut(value: str) -> str:
     value = clean(value)
     return value if len(value) <= MAX_VALUE else value[:MAX_VALUE] + "..."
-
-
-def clean(text: str) -> str:
-    """Saved text can hold control characters that would change what the terminal shows."""
-    return "".join(character if character.isprintable() else "?" for character in text)
