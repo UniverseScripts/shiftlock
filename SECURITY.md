@@ -21,6 +21,8 @@ on this repository. Do not open a public issue.
   prompts and the models' answers. They are created owner-only (`0700`/`0600` on POSIX systems),
   and the directory carries its own `.gitignore` so they are not committed by accident. On Windows,
   rely on your user profile's permissions.
+- **Your app's saved data**, which `shiftlock health` compares, is only read. Nothing is sent or stored; short values
+  from it appear in the terminal.
 - **Import** flags cases that look like they contain emails or phone numbers and asks before
   keeping them. This is a simple pattern check, not a guarantee; review your data before
   importing it.
