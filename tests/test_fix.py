@@ -17,6 +17,10 @@ LUNA_TEMPERATURE_ERROR = (
     "HTTP 400: Error code: 400 - Unsupported value: 'temperature' does not support 0.0 with this model. "
     "Only the default (1) value is supported."
 )
+LUNA_MAX_TOKENS_ERROR = (
+    "HTTP 400: Error code: 400 - Unsupported parameter: 'max_tokens' is not supported with this model. "
+    "Use 'max_completion_tokens' instead."
+)
 CLAUDE_TEMPERATURE_ERROR = "HTTP 400: Error code: 400 - `temperature` is deprecated for this model."
 
 
@@ -98,16 +102,32 @@ def test_estimate_counts_the_third_set_of_calls() -> None:
     [
         ("gpt-6-luna", LUNA_TOOLS_ERROR, {"set": {"reasoning_effort": "none"}, "remove": []}),
         ("gpt-6-luna", LUNA_TEMPERATURE_ERROR, {"set": {"reasoning_effort": "none"}, "remove": []}),
+        ("gpt-6-luna", LUNA_MAX_TOKENS_ERROR, {"set": {}, "remove": ["max_tokens"]}),
         ("claude-haiku-5-5", CLAUDE_TEMPERATURE_ERROR, {"set": {}, "remove": ["temperature"]}),
     ],
 )
 def test_known_rejections_get_the_documented_fix(model: str, error: str, expected: dict[str, object]) -> None:
-    suggestion = suggest_fix(model, [error])
+    suggestion = suggest_fix(model, [error], [logged_case()])
     assert suggestion is not None
     assert suggestion.fix.model_dump() == expected
-    assert suggestion.source.startswith("https://")
+    assert "https://" in str(suggestion)
+
+
+def test_suggests_everything_the_new_model_will_refuse_at_once() -> None:
+    """The API reports one problem per request, so max_tokens stays hidden behind the temperature error."""
+    logged = logged_case(temperature=0, max_tokens=300, max_tokens_field="max_tokens")
+    suggestion = suggest_fix("gpt-6-luna", [LUNA_TEMPERATURE_ERROR], [logged])
+    assert "`fix: {remove: [max_tokens], set: {reasoning_effort: none}}`" in str(suggestion)
+
+
+def test_completes_a_fix_that_is_not_enough() -> None:
+    planned = fix(set={"reasoning_effort": "none", "verbosity": "low"}, remove=["stop"])
+    suggestion = suggest_fix("gpt-6-luna", [LUNA_MAX_TOKENS_ERROR], [logged_case()], planned)
+    assert suggestion is not None
+    assert suggestion.fix.set == planned.set
+    assert suggestion.fix.remove == ["stop", "max_tokens"]
 
 
 def test_unknown_rejections_get_no_suggestion() -> None:
-    assert suggest_fix("gpt-6-luna", ["HTTP 400: something else"]) is None
-    assert suggest_fix("some-other-model", [LUNA_TOOLS_ERROR]) is None
+    assert suggest_fix("gpt-6-luna", ["HTTP 400: something else"], [logged_case()]) is None
+    assert suggest_fix("some-other-model", [LUNA_TOOLS_ERROR], [logged_case()]) is None
