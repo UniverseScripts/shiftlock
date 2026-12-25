@@ -14,9 +14,9 @@ shiftlock replays your real requests on the current model (baseline) and the rep
 ```bash
 uv tool install shiftlock        # from PyPI, after the first release
 uv tool install .                # or from a clone
-shiftlock init                   # creates shiftlock.yaml and .shiftlock/
+shiftlock scan                   # which AI models your code uses, and when they shut down
+shiftlock init --from gpt-4o     # creates shiftlock.yaml with the old and the new model
 shiftlock import requests.jsonl  # your own requests; nothing leaves your machine
-# edit shiftlock.yaml: set the baseline and candidate model IDs
 shiftlock estimate               # calls, tokens and worst-case cost, no API calls
 export ANTHROPIC_API_KEY=...     # and/or OPENAI_API_KEY
 export ANTHROPIC_WORKSPACE_ID=...  # only if your key isn't scoped to a workspace
@@ -25,6 +25,34 @@ shiftlock report                 # show the latest verdict again
 ```
 
 `examples/sample.jsonl` holds four synthetic cases you can try it on.
+
+## Find your models
+
+`shiftlock scan` reads your code and settings files and sorts every OpenAI, Anthropic and Google model
+it finds:
+
+```text
+Already shut down (these calls fail):
+  gpt-4-turbo  2026-10-23  ->  gpt-5.6-sol
+    jobs/summary.py:14
+
+Answered by another model, without an error:
+  gemini-2.5-flash  2026-12-01  ->  gemini-3.5-flash-lite
+    bot/reply.ts:8
+
+Shutting down within 90 days:
+  gpt-4o  2027-01-14 (20 days left)  ->  gpt-6-luna
+    app/llm.py:12, config/models.yaml:3
+```
+
+- It makes no API calls. The exit code is `1` if a model needs your attention and `0` if not, so it can
+  run in CI. `--days` changes how far ahead it looks, and `--json` prints a report for scripts.
+- Dates and replacements come from the providers' own pages ([OpenAI](https://developers.openai.com/api/docs/deprecations),
+  [Anthropic](https://platform.claude.com/docs/en/about-claude/model-deprecations),
+  [Google](https://ai.google.dev/gemini-api/docs/deprecations)). The output says when they were last checked.
+- It can't see everything. It never opens `.env` files, and it can't know a model name that your code builds
+  while it runs. Azure, Bedrock, Vertex and OpenRouter set their own dates, so it lists those models without one.
+- Finding a model works for all three providers. Testing one works for OpenAI and Anthropic.
 
 ## Input
 
@@ -116,6 +144,9 @@ uv run ruff check . && uv run ruff format --check .
 uv run mypy src
 uv run pytest            # offline; `-m live` runs the opt-in tests that spend API credit
 ```
+
+`uv run python scripts/update_retirements.py` rebuilds the shutdown list from the providers' pages. Run it
+before each release and read the diff.
 
 ## License
 
