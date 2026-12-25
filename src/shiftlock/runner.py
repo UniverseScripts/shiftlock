@@ -95,26 +95,36 @@ async def run_suite(
     semaphore = asyncio.Semaphore(config.concurrency)
     budget = Budget(config.max_cost_usd)
     outcome = RunOutcome()
+    dead_end: str | None = None  # the error that every other call would get too
+
+    def is_the_first(role: Role) -> bool:
+        """Nothing came back from this model or from the new one, so an error now costs no answer that isn't saved."""
+        return not any(result.role is role or result.role is not Role.BASELINE for result in outcome.results)
 
     async def answer(call: Call, worst: float | None) -> Completion | None:
         """One answer in up to four tries. None if the run ended first."""
+        nonlocal dead_end
         target, provider = config.target(call.role), providers[call.role]
         for attempt in range(1, MAX_ATTEMPTS + 1):
             if progress.stop:
                 progress.cut_short = True
                 return None
-            if (call.role is Role.BASELINE and outcome.shut_down) or not budget.reserve(worst):
+            if dead_end or (call.role is Role.BASELINE and outcome.shut_down) or not budget.reserve(worst):
                 return None
             try:
                 completion = await provider.complete(call.case, target.model, config.max_tokens)
             except ProviderError as error:
-                if error.is_auth_failure:
-                    raise
                 if error.status_code in FREE_FAILURES:
                     budget.settle(worst, 0.0)
                 if error.retryable and attempt < MAX_ATTEMPTS:
                     await sleep(min(error.retry_after or 2.0**attempt, MAX_BACKOFF_SECONDS))
                     continue
+                first = is_the_first(call.role)
+                if error.concerns_the_account or (first and error.status_code is None):
+                    dead_end = str(error)
+                    if first:
+                        raise
+                    return None
                 completion = failure(provider, str(error), error.status_code)
             except Exception as error:  # one answer of an odd form must not cost the others
                 completion = failure(provider, f"shiftlock can't read this answer ({type(error).__name__})")
@@ -155,9 +165,11 @@ async def run_suite(
     outcome.cost_cap_reached = budget.reached
     if None not in worst_cases:
         outcome.spent_usd = budget.committed
-    if progress.cut_short or budget.reached:
-        who = "you stopped it" if progress.cut_short else "the cost limit was reached"
-        outcome.stopped = f"{who} after {progress.done} of {len(calls)} calls"
+    why = "the cost limit was reached" if budget.reached else None
+    why = f"the provider turned your account away ({dead_end})" if dead_end else why
+    why = "you stopped it" if progress.cut_short else why
+    if why:
+        outcome.stopped = f"{why} after {progress.done} of {len(calls)} calls"
     return outcome
 
 

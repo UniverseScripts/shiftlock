@@ -7,7 +7,6 @@ from statistics import median
 from shiftlock.checks import SCHEMA_READABLE, SILENT_ON_CONTENT, WHOLE_ANSWERS, hit_our_limit, kind_of
 from shiftlock.config import Thresholds
 from shiftlock.domain import (
-    REJECTED_REQUEST_CODES,
     CaseResult,
     CheckResult,
     Completion,
@@ -17,6 +16,7 @@ from shiftlock.domain import (
     Source,
     TestCase,
     Verdict,
+    is_rejection,
 )
 
 MAX_NAMED_FAILURES = 3
@@ -236,11 +236,6 @@ def describe_tries(new: list[bool], old: list[bool]) -> str:
         return ""
     before = "" if all(old) else f", the old model {old.count(False)} of {len(old)}"
     return f"failed {new.count(False)} of {len(new)} tries{before} "
-
-
-def is_rejection(answer: Completion) -> bool:
-    """The API calls the request invalid, e.g. because of a removed parameter. It will do so every time."""
-    return answer.status_code in REJECTED_REQUEST_CODES
 
 
 def total_cost(results: list[CaseResult]) -> float | None:

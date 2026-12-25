@@ -37,12 +37,22 @@ class UntranslatableError(ShiftlockError):
 class ProviderError(ShiftlockError):
     exit_code = ExitCode.PROVIDER_ERROR
 
-    def __init__(self, message: str, *, status_code: int | None, retryable: bool, retry_after: float | None = None):
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None,
+        retryable: bool,
+        retry_after: float | None = None,
+        account: bool = False,
+    ):
         super().__init__(message)
         self.status_code = status_code
         self.retryable = retryable
         self.retry_after = retry_after
+        self.account = account
 
     @property
-    def is_auth_failure(self) -> bool:
-        return self.status_code in (401, 403)
+    def concerns_the_account(self) -> bool:
+        """The key, the credit or a spend limit: every other request would end the same way, whatever it says."""
+        return self.account or self.status_code in {401, 402, 403}

@@ -21,23 +21,23 @@ from tests.conftest import (
 from tests.test_runner import run
 
 LUNA_TOOLS_ERROR = (
-    "HTTP 400: Error code: 400 - On this model, function tools conflict with the default 'reasoning_effort' in "
+    "HTTP 400: On this model, function tools conflict with the default 'reasoning_effort' in "
     "Chat Completions. To disable reasoning in Chat, set 'reasoning_effort' to 'none'."
 )
 LUNA_TEMPERATURE_ERROR = (
-    "HTTP 400: Error code: 400 - Unsupported value: 'temperature' does not support 0.0 with this model. "
+    "HTTP 400: Unsupported value: 'temperature' does not support 0.0 with this model. "
     "Only the default (1) value is supported."
 )
 LUNA_MAX_TOKENS_ERROR = (
-    "HTTP 400: Error code: 400 - Unsupported parameter: 'max_tokens' is not supported with this model. "
+    "HTTP 400: Unsupported parameter: 'max_tokens' is not supported with this model. "
     "Use 'max_completion_tokens' instead."
 )
-CLAUDE_TEMPERATURE_ERROR = "HTTP 400: Error code: 400 - `temperature` is deprecated for this model."
+CLAUDE_TEMPERATURE_ERROR = "HTTP 400: `temperature` is deprecated for this model."
 SOL_TOOLS_ERROR = (
-    "HTTP 400: Error code: 400 - On this model, function tools conflict with the default 'reasoning_effort' in "
+    "HTTP 400: On this model, function tools conflict with the default 'reasoning_effort' in "
     "Chat Completions. For reasoning across tool turns, check whether /v1/responses supports your model and settings."
 )
-SERVER_ERROR = "HTTP 500: Error code: 500 - The server had an error while processing your request. Sorry about that!"
+SERVER_ERROR = "HTTP 500: The server had an error while processing your request. Sorry about that!"
 
 CAN_STOP_REASONING = ["gpt-5.6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-6-luna", "gpt-6-sol", "gpt-6.1-terra"]
 ALWAYS_REASON = ["gpt-6-astra", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra"]
@@ -258,7 +258,7 @@ def test_a_complete_fix_is_not_suggested_again() -> None:
 
 def test_lunas_fix_does_not_suit_a_model_that_always_reasons() -> None:
     planned = fix(set={"reasoning_effort": "none"}, remove=["max_tokens"])
-    error = "HTTP 400: Error code: 400 - Unsupported value: 'reasoning_effort' does not support 'none' with this model."
+    error = "HTTP 400: Unsupported value: 'reasoning_effort' does not support 'none' with this model."
     logged = logged_case(temperature=0, settings={"reasoning_effort": "none"})
     suggestion = suggest_fix("gpt-6.2-sol", [error], [logged], planned)
     assert suggestion is not None

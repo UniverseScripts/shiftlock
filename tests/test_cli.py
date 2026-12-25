@@ -10,7 +10,6 @@ from typer.testing import CliRunner, Result
 from shiftlock import cli, compare
 from shiftlock.domain import CaseResult, Completion, Outcome, Role, TestCase
 from shiftlock.errors import ExitCode, ProviderError
-from shiftlock.providers.base import provider_error
 from tests.conftest import LOOKUP_TOOL, FakeProvider, completion, make_config, openai_with_fake_api, tool_call
 
 EXAMPLE = Path(__file__).parent.parent / "examples" / "sample.jsonl"
@@ -80,10 +79,9 @@ def test_cost_cap_requires_prices(workspace: Path, monkeypatch: pytest.MonkeyPat
 
 
 def test_api_key_never_leaks(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    def leaky(case: TestCase, model: str) -> Completion | ProviderError:
-        return provider_error(f"Incorrect API key provided: {FAKE_KEY}", 400, None)
-
-    prepare(workspace, monkeypatch, leaky)
+    prepare(workspace, monkeypatch, lambda case, model: completion(""))
+    leaky = openai_with_fake_api(lambda body: f"Incorrect API key provided: {FAKE_KEY}")
+    monkeypatch.setattr(compare, "create_provider", lambda name: leaky)
     result = runner.invoke(cli.app, ["--debug", "run", "--yes"])
     stored = "".join(path.read_text(encoding="utf-8") for path in Path(".shiftlock").rglob("*") if path.is_file())
     assert "[REDACTED]" in stored
