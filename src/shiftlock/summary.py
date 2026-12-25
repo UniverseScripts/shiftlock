@@ -4,6 +4,7 @@ from datetime import date
 from typing import Any
 
 from shiftlock.compare import Plan
+from shiftlock.health import MIN_RECORDS, WINDOW, Change, Comparison, Kind
 from shiftlock.report import TITLE_AS_SENT, old_answers, title_with_fix
 from shiftlock.retirements import load_retirements
 from shiftlock.scan import Found, Scan, Status
@@ -19,6 +20,7 @@ SCAN_HEADINGS = {
 ACT_ON = {Status.ENDED, Status.REROUTED, Status.ENDING}
 NAMES_SHOWN = 5
 LIST_IS_OLD_AFTER_DAYS = 60
+MAX_VALUE = 40
 
 
 def shorten(names: list[str], shown: int = NAMES_SHOWN) -> str:
@@ -87,3 +89,92 @@ def decision_summary(decision: dict[str, Any], heading: str = "Verdict") -> str:
     if decision.get("spent_usd") is not None:
         lines.append(f"Cost: at most ${decision['spent_usd']:.4f}")
     return "\n".join(lines)
+
+
+def health_summary(comparisons: list[Comparison], models: list[str], skipped: list[str], chosen: bool) -> str:
+    """What changed in the saved records around one day."""
+    since = comparisons[0].since
+    because = f", the day on which {' and '.join(models)} ended" if models else ""
+    lines = [f"Around {since}{because}:"]
+    compared = [item for item in comparisons if item.enough]
+    quiet = [item for item in compared if not (item.alarms or item.switches or item.shifts or item.new_fields)]
+    if len(comparisons) == 1:
+        quiet = []
+    for item in compared:
+        if item in quiet:
+            continue
+        title = clean(" ".join(filter(None, (item.table.files, item.table.name))))
+        counts = f"{item.before} records before and {item.after} after, by {item.table.dated_by}"
+        lines.append(f"\n{title}: {counts}" if title else f"\n{counts}")
+        prefix = f"{item.table.name}." if item.table.name else ""
+        lines += [f"  {clean(prefix + change.field)}: {describe(change)}" for change in item.alarms]
+        lines += [
+            f"  {clean(prefix + change.field)}: {describe(change)}. Fine if you switched to it."
+            for change in item.switches
+        ]
+        if item.shifts:
+            shifts = [f"{clean(prefix + change.field)} ({describe(change)})" for change in item.shifts]
+            lines.append(f"  Also changed: {shorten(shifts)}")
+        if not item.alarms:
+            nothing = "Nothing else" if item.switches or item.shifts else "Nothing"
+            lines.append(f"  {nothing} changed by 30 points or more in {item.fields} field(s).")
+        if item.new_fields:
+            lines.append(
+                f"  New since then, usually a change to your app: {shorten(list(map(clean, item.new_fields)))}"
+            )
+    if quiet:
+        lines.append(f"\nNothing changed by 30 points or more in {tables(quiet)}")
+    if compared and (few := [item for item in comparisons if not item.enough and item.before + item.after]):
+        lines.append(f"\nFewer than {MIN_RECORDS} records on one side: {tables(few)}")
+    if not compared:
+        best = max(comparisons, key=lambda item: (min(item.before, item.after), item.before))
+        if best.after:
+            lines.append(
+                f"{best.after} record(s) since then and {best.before} before, by {best.table.dated_by}. "
+                f"A comparison needs at least {MIN_RECORDS} on each side."
+            )
+        else:
+            lines.append(
+                f"Nothing was saved since then, after {best.before} record(s) in the {WINDOW.days} days before, "
+                f"by {best.table.dated_by}. Does the job still run, and is this copy up to date?"
+            )
+    elif any(item.alarms for item in compared):
+        lines.append(
+            "\nA new version of your app can do this too. Look at a few records from before and after that day."
+        )
+        if not chosen:
+            lines.append("If your model doesn't write that field, name the ones it writes with --field.")
+    else:
+        lines.append("\nshiftlock looks for fields that go empty and values that take over. It doesn't read the texts.")
+    if skipped:
+        lines.append(f"\nNot readable, so left out: {shorten(list(map(clean, skipped)))}")
+    return "\n".join(lines)
+
+
+def tables(items: list[Comparison]) -> str:
+    names = [" ".join(filter(None, (item.table.files, item.table.name))) or "the file itself" for item in items]
+    counts = [
+        f"{clean(name)} ({item.before} before, {item.after} after)" for name, item in zip(names, items, strict=True)
+    ]
+    return shorten(counts)
+
+
+def describe(change: Change) -> str:
+    shares, value = f"in {change.before:.0%} -> {change.after:.0%}", cut(change.value)
+    match change.kind:
+        case Kind.EMPTY:
+            return f"empty {shares}"
+        case Kind.VALUE:
+            return f"{value} {shares}"
+        case _:
+            return f"{change.kind} {shares}, such as {value}"
+
+
+def cut(value: str) -> str:
+    value = clean(value)
+    return value if len(value) <= MAX_VALUE else value[:MAX_VALUE] + "..."
+
+
+def clean(text: str) -> str:
+    """Saved text can hold control characters that would change what the terminal shows."""
+    return "".join(character if character.isprintable() else "?" for character in text)

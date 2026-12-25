@@ -1,0 +1,445 @@
+"""Does the app's own saved data show that the AI step broke when its model changed?"""
+
+import csv
+import datetime as dt
+import json
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+from typer.testing import CliRunner, Result
+
+from shiftlock import cli
+from shiftlock.errors import ExitCode
+from shiftlock.retirements import Retirement
+
+CHANGE = dt.date(2026, 10, 23)  # gpt-4-turbo was shut down on that day
+Records = list[dict[str, Any]]
+
+
+def saved(before: Callable[[int], dict[str, Any]], after: Callable[[int], dict[str, Any]], days: int = 40) -> Records:
+    """One record a day, from `days` before the change to `days` after it."""
+    records = []
+    for number in range(-days, days):
+        fields = before(number) if number < 0 else after(number)
+        records.append(
+            {"created_at": f"{CHANGE + dt.timedelta(days=number)}T08:00:00Z", "title": f"Post {number}"} | fields
+        )
+    return records
+
+
+def good(number: int) -> dict[str, Any]:
+    return {"summary": f"Summary {number}", "score": number % 9, "label": ["news", "tool", "paper"][number % 3]}
+
+
+def health(*arguments: str) -> Result:
+    return CliRunner().invoke(cli.app, ["health", *arguments])
+
+
+def check(records: object, *arguments: str) -> Result:
+    Path("data.json").write_text(json.dumps(records), encoding="utf-8")
+    return health("data.json", *(arguments or ("--since", str(CHANGE))))
+
+
+@pytest.fixture(autouse=True)
+def folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+
+
+@pytest.mark.parametrize("nothing", ["", None, [], {}, "  ", "N/A", "unknown", "error"])
+def test_a_field_that_goes_empty_is_found(nothing: object) -> None:
+    result = check(saved(good, lambda number: good(number) | {"summary": nothing}))
+    assert result.exit_code == ExitCode.NO_GO, result.output
+    assert "summary" in result.output and "empty in 0% -> 100%" in result.output
+    assert "label" not in result.output
+
+
+def test_a_field_that_disappears_is_found() -> None:
+    result = check(saved(good, lambda number: {"score": number % 9, "label": ["news", "tool", "paper"][number % 3]}))
+    assert result.exit_code == ExitCode.NO_GO and "empty in 0% -> 100%" in result.output
+
+
+def test_a_default_that_takes_over_is_found() -> None:
+    result = check(saved(good, lambda number: good(number) | {"score": 5}))
+    assert result.exit_code == ExitCode.NO_GO, result.output
+    assert "score" in result.output and "5 in 12% -> 100%" in result.output
+
+
+def test_renamed_labels_are_found() -> None:
+    result = check(saved(good, lambda number: good(number) | {"label": good(number)["label"].upper()}))
+    assert result.exit_code == ExitCode.NO_GO, result.output
+    assert 'label: values never saved before in 0% -> 100%, such as "NEWS"' in result.output
+
+
+def test_new_labels_next_to_the_old_ones_are_no_alarm() -> None:
+    def channel(number: int) -> dict[str, Any]:
+        return good(number) | {"channel": f"new {number % 3}" if number % 2 else ["one", "two"][number % 4 // 2]}
+
+    result = check(saved(lambda number: good(number) | {"channel": ["one", "two"][number % 2]}, channel))
+    assert result.exit_code == ExitCode.GO, result.output
+
+
+def test_template_texts_instead_of_new_ones_are_found() -> None:
+    result = check(saved(good, lambda number: good(number) | {"summary": f"This is about topic {number % 5}."}))
+    assert result.exit_code == ExitCode.NO_GO, result.output
+    assert 'summary: texts that repeat in 0% -> 100%, such as "This is about topic' in result.output
+
+
+def test_an_alarm_says_how_to_leave_out_fields_that_the_model_does_not_write() -> None:
+    records = saved(good, lambda number: good(number) | {"summary": ""})
+    advice = "If your model doesn't write that field, name the ones it writes with --field."
+    assert advice in " ".join(check(records).output.split())
+    chosen = check(records, "--since", str(CHANGE), "--field", "summary")
+    assert chosen.exit_code == ExitCode.NO_GO, chosen.output
+    assert "--field" not in chosen.output
+
+
+def test_a_template_that_helps_out_is_shown_without_an_alarm() -> None:
+    result = check(
+        saved(good, lambda number: good(number) | ({"summary": f"About topic {number % 4}."} if number % 2 else {}))
+    )
+    assert result.exit_code == ExitCode.GO, result.output
+    assert "Also changed: summary (texts that repeat in 0% -> 50%, such as" in result.output
+
+
+def test_more_records_repeat_more_and_that_is_no_alarm() -> None:
+    cities = [f"City {number * number % 23 % 8}" for number in range(220)]
+    few = [{"day": f"{CHANGE - dt.timedelta(days=number)}", "city": cities[number]} for number in range(1, 21)]
+    many = [{"day": f"{CHANGE + dt.timedelta(days=number % 30)}", "city": cities[20 + number]} for number in range(200)]
+    result = check(few + many)
+    assert result.exit_code == ExitCode.GO, result.output
+
+
+def test_a_smaller_shift_is_shown_without_an_alarm() -> None:
+    result = check(saved(good, lambda number: good(number) | ({"score": 3} if number % 2 else {})))
+    assert result.exit_code == ExitCode.GO, result.output
+    assert "Also changed: score (3 in 10% -> 5" in result.output
+
+
+def test_values_that_only_get_rarer_are_not_news() -> None:
+    result = check(
+        saved(
+            lambda number: good(number) | {"source": "main" if number % 5 else "x"},
+            lambda number: good(number) | {"source": f"s{number % 20}"},
+        )
+    )
+    assert result.exit_code == ExitCode.GO and "main" not in result.output, result.output
+
+
+@pytest.mark.parametrize(
+    ("field", "old", "new"),
+    [
+        ("release", "2026-10-01", "2026-11-01"),
+        ("last_job", "daily_2026-10-02", "daily_2026-12-02"),
+        ("pub_year", "2025", "2026"),
+        ("weekNumber", 42, 44),
+    ],
+)
+def test_dates_are_not_compared(field: str, old: object, new: object) -> None:
+    result = check(saved(lambda number: good(number) | {field: old}, lambda number: good(number) | {field: new}))
+    assert result.exit_code == ExitCode.GO and field not in result.output, result.output
+
+
+def test_only_the_named_fields_are_compared() -> None:
+    records = saved(good, lambda number: good(number) | {"summary": "", "score": 5})
+    result = check(records, "--since", str(CHANGE), "--field", "score")
+    assert result.exit_code == ExitCode.NO_GO and "summary" not in result.output, result.output
+    result = check(records, "--since", str(CHANGE), "--field", "label")
+    assert result.exit_code == ExitCode.GO, result.output
+    result = check(records, "--since", str(CHANGE), "--field", "sumary")
+    assert "sumary" in str(result.exception) and "summary" in str(result.exception)
+
+
+def test_when_nothing_was_saved_since_then() -> None:
+    result = check([record for record in saved(good, good) if record["created_at"] < str(CHANGE)])
+    assert result.exit_code == ExitCode.INCONCLUSIVE, result.output
+    assert "Nothing was saved since then" in result.output and "40 record(s)" in result.output
+
+
+def test_healthy_data_is_quiet_and_says_what_it_looked_at() -> None:
+    result = check(saved(good, good))
+    assert result.exit_code == ExitCode.GO, result.output
+    assert "40 records before" in result.output and "40 after" in result.output and "created_at" in result.output
+    assert "It doesn't read the texts" in result.output
+
+
+def test_a_new_field_is_a_change_to_the_app_and_no_alarm() -> None:
+    result = check(saved(good, lambda number: good(number) | {"language": "en"}))
+    assert result.exit_code == ExitCode.GO, result.output
+    assert "New since then" in result.output and "language" in result.output
+
+
+@pytest.mark.parametrize(
+    ("field", "old", "new"),
+    [
+        ("model", "main", "newer"),
+        ("ai.model_used", "gpt-4-turbo", "gpt-6-luna"),
+        ("classifier", "gemini-2.5-flash", "gemini-3.5-flash-lite"),
+        ("written_by", "llama-3.1-8b-instant", "openai/gpt-oss-120b"),
+    ],
+)
+def test_a_new_model_name_is_a_switch_and_no_alarm(field: str, old: str, new: str) -> None:
+    result = check(saved(lambda number: good(number) | {field: old}, lambda number: good(number) | {field: new}))
+    assert result.exit_code == ExitCode.GO, result.output
+    assert f'{field}: "{new}" in 0% -> 100%' in result.output and "if you switched" in result.output
+    assert "Nothing else changed" in result.output
+
+
+def test_several_new_models_are_a_switch_too() -> None:
+    result = check(
+        saved(
+            lambda number: good(number) | {"model": "main"},
+            lambda number: good(number) | {"model": f"new-{number % 4}"},
+        )
+    )
+    assert result.exit_code == ExitCode.GO, result.output
+    assert 'model: values never saved before in 0% -> 100%, such as "new-0". Fine if you switched' in result.output
+
+
+def test_a_backup_model_that_takes_over_is_found() -> None:
+    def answered_by(backup_days: int) -> Callable[[int], dict[str, Any]]:
+        return lambda number: good(number) | {"model": "backup" if number % 10 < backup_days else "main"}
+
+    result = check(saved(answered_by(1), answered_by(9)))
+    assert result.exit_code == ExitCode.NO_GO, result.output
+    assert 'model: "backup" in 10% -> 90%' in result.output and "if you switched" not in result.output
+
+
+def test_a_field_that_fills_up_is_no_alarm() -> None:
+    result = check(
+        saved(lambda number: good(number) | {"tags": []}, lambda number: good(number) | {"tags": [f"t{number}"]})
+    )
+    assert result.exit_code == ExitCode.GO, result.output
+
+
+def test_a_few_failures_are_no_alarm() -> None:
+    result = check(saved(good, lambda number: good(number) | ({"summary": ""} if number % 5 == 0 else {})))
+    assert result.exit_code == ExitCode.GO, result.output
+
+
+def test_the_day_can_come_from_the_model() -> None:
+    result = check(saved(good, lambda number: good(number) | {"summary": ""}), "--model", "gpt-4-turbo")
+    assert result.exit_code == ExitCode.NO_GO and "2026-10-23" in result.output and "gpt-4-turbo" in result.output
+
+
+def test_without_a_day_the_models_in_the_code_decide() -> None:
+    Path("app.py").write_text('MODEL = "gpt-4-turbo"\n', encoding="utf-8")
+    Path("data.json").write_text(
+        json.dumps(saved(good, lambda number: good(number) | {"summary": ""})), encoding="utf-8"
+    )
+    result = health("data.json")
+    assert result.exit_code == ExitCode.NO_GO and "gpt-4-turbo" in result.output, result.output
+
+
+def test_without_any_day_it_says_how_to_name_one() -> None:
+    result = check(saved(good, good), "--date-field", "created_at")
+    assert result.exit_code != ExitCode.GO and "--model" in str(result.exception) and "--since" in str(result.exception)
+
+
+def test_a_model_that_still_runs_has_no_day() -> None:
+    result = check(saved(good, good), "--model", "gpt-9-imaginary")
+    assert "--since" in str(result.exception)
+
+
+def test_too_few_records_after_the_change_are_no_all_clear() -> None:
+    records = [record for record in saved(good, good) if record["created_at"] < "2026-10-28"]
+    result = check(records)
+    assert result.exit_code == ExitCode.INCONCLUSIVE, result.output
+    assert "5 record(s) since" in result.output and "at least 14" in result.output
+
+
+def test_jsonl_and_csv_work_too() -> None:
+    records = saved(good, lambda number: good(number) | {"summary": ""})
+    Path("data.jsonl").write_text("\n".join(map(json.dumps, records)) + "\n", encoding="utf-8")
+    with Path("data.csv").open("w", encoding="utf-8", newline="") as file:
+        writer = csv.DictWriter(file, fieldnames=list(records[0]))
+        writer.writeheader()
+        writer.writerows(records)
+    for name in ("data.jsonl", "data.csv"):
+        result = health(name, "--since", str(CHANGE))
+        assert result.exit_code == ExitCode.NO_GO and "empty in 0% -> 100%" in result.output, name + result.output
+
+
+def test_a_folder_with_one_file_per_day() -> None:
+    Path("days").mkdir()
+    for record in saved(good, lambda number: good(number) | {"summary": ""}):
+        day = record.pop("created_at")[:10]
+        Path(f"days/{day}.json").write_text(json.dumps({"items": [record, record]}), encoding="utf-8")
+    Path("days/notes.txt").write_text("not data", encoding="utf-8")
+    result = health("days", "--since", str(CHANGE))
+    assert result.exit_code == ExitCode.NO_GO, result.output
+    assert "80 records before" in result.output and "items" in result.output
+
+
+def write(name: str, content: object) -> None:
+    Path(name).parent.mkdir(parents=True, exist_ok=True)
+    Path(name).write_text(json.dumps(content), encoding="utf-8")
+
+
+def test_every_file_in_a_folder_is_compared_on_its_own() -> None:
+    posts = saved(good, lambda number: good(number) | {"summary": ""})
+    write("data/posts.json", posts)
+    write("data/users.json", [{"joined_date": post["created_at"], "name": post["title"]} for post in posts])
+    write("data/news.json", posts[38:42])
+    write("data/settings.json", {"theme": "dark"})
+    write("data/node_modules/other/posts.json", posts)
+    result = health("data", "--since", str(CHANGE))
+    assert result.exit_code == ExitCode.NO_GO, result.output
+    assert "posts.json: 40 records before and 40 after" in result.output
+    assert "Nothing changed by 30 points or more in users.json" in result.output
+    assert "Fewer than 14 records on one side: news.json" in result.output
+    assert "settings" not in result.output and "node_modules" not in result.output
+
+
+@pytest.mark.parametrize(
+    "name", ["days/{day}/posts.json", "{day:%Y/%m/%d}/posts.json", "runs/{day:%Y%m%d}-0834-ac{n}.json"]
+)
+def test_the_day_can_be_anywhere_in_the_path(name: str) -> None:
+    for number, record in enumerate(saved(good, lambda number: good(number) | {"summary": ""})):
+        day = dt.date.fromisoformat(record.pop("created_at")[:10])
+        write("out/" + name.format(day=day, n=number), record)
+    result = health("out", "--since", str(CHANGE))
+    assert result.exit_code == ExitCode.NO_GO and "40 records before" in result.output, result.output
+
+
+def test_a_folder_with_one_file_per_record() -> None:
+    for number, record in enumerate(saved(good, lambda number: good(number) | {"summary": ""})):
+        write(f"jobs/job-{number * 7919 % 1000:x}.json", record)
+    result = health("jobs", "--since", str(CHANGE))
+    assert result.exit_code == ExitCode.NO_GO, result.output
+    assert "*.json: 40 records before" in result.output and "created_at" in result.output
+
+
+def test_lists_inside_a_digest_take_its_date() -> None:
+    digests = [
+        {
+            "date": record["created_at"][:10],
+            "model": "a" if record["summary"] else "backup",
+            "items": [record | {"created_at": None}],
+        }
+        for record in saved(good, lambda number: good(number) | {"summary": ""})
+    ]
+    result = check(digests)
+    assert result.exit_code == ExitCode.NO_GO, result.output
+    assert "items.summary" in result.output and '"backup" in 0% -> 100%' in result.output
+
+
+@pytest.mark.parametrize(
+    "wrap",
+    [
+        lambda records: {"updated": "2026-12-01", "posts": records},
+        lambda records: {f"id-{number}": record for number, record in enumerate(records)},
+        lambda records: {record.pop("created_at")[:10]: record for record in records},
+    ],
+)
+def test_other_ways_to_save_records(wrap: Callable[[Records], object]) -> None:
+    result = check(wrap(saved(good, lambda number: good(number) | {"summary": ""})))
+    assert result.exit_code == ExitCode.NO_GO and "40 records before" in result.output, result.output
+
+
+def test_nested_answers_are_looked_into() -> None:
+    def nested(sentiment: str) -> dict[str, Any]:
+        return {"ai": {"sentiment": sentiment, "usage": {"tokens": 12}}}
+
+    result = check(saved(lambda number: nested(["good", "bad"][number % 2]), lambda number: nested("neutral")))
+    assert result.exit_code == ExitCode.NO_GO and "ai.sentiment" in result.output, result.output
+
+
+def test_the_day_of_the_run_beats_the_day_of_the_article() -> None:
+    records = [record | {"published_at": "2026-09-01"} for record in saved(good, good)]
+    assert "by `created_at`" in check(records).output
+    result = check(records, "--since", str(CHANGE), "--date-field", "published_at")
+    assert result.exit_code == ExitCode.INCONCLUSIVE and "published_at" in result.output
+
+
+def test_records_without_a_date_need_help() -> None:
+    result = check([{"summary": "x"}] * 50)
+    assert "--date-field" in str(result.exception)
+
+
+def test_a_broken_file_is_named() -> None:
+    Path("data.json").write_text("{not json", encoding="utf-8")
+    result = health("data.json", "--since", str(CHANGE))
+    assert result.exit_code != ExitCode.GO and "data.json" in str(result.exception)
+
+
+def test_saved_text_can_not_steer_the_terminal() -> None:
+    result = check(saved(good, lambda number: good(number) | {"label": "\x1b[2J\x07gone"}))
+    assert result.exit_code == ExitCode.NO_GO and "\x1b" not in result.output and "\x07" not in result.output
+
+
+def test_only_sixty_days_on_each_side_count() -> None:
+    assert "60 records before and 60 after" in check(saved(good, good, days=100)).output
+
+
+@pytest.mark.parametrize("name", ["month", "pub_date", "runYear"])
+def test_a_field_named_after_a_date_is_left_out(name: str) -> None:
+    result = check(saved(lambda number: {name: "Autumn"}, lambda number: {name: "Winter"}))
+    assert result.exit_code == ExitCode.GO and "Winter" not in result.output, result.output
+
+
+def test_a_shift_that_chance_explains_is_not_shown() -> None:
+    def summary(number: int) -> dict[str, Any]:
+        return {"summary": "" if number < -10 or 0 <= number < 9 else f"Summary {number}"}  # 4 and then 9 of 14 empty
+
+    result = check(saved(summary, summary, days=14))
+    assert result.exit_code == ExitCode.GO and "empty" not in result.output.split("shiftlock looks for")[0], (
+        result.output
+    )
+
+
+def test_a_shutdown_that_is_still_to_come_does_not_count(monkeypatch: pytest.MonkeyPatch) -> None:
+    today = dt.date.today()
+    planned = Retirement(
+        model="gpt-4o", provider="openai", source="https://example.com", checked=today, date=today + dt.timedelta(1)
+    )
+    monkeypatch.setattr("shiftlock.health.find_retirement", lambda name: planned)
+    result = check(saved(good, good), "--model", "gpt-4o")
+    assert "no past shutdown date is known for gpt-4o" in str(result.exception)
+
+
+def test_an_inner_field_can_be_named_by_its_last_part() -> None:
+    records = saved(lambda number: {"ai": {"summary": f"{number}"}}, lambda number: {"ai": {"summary": ""}})
+    result = check(records, "--since", str(CHANGE), "--field", "summary")
+    assert result.exit_code == ExitCode.NO_GO and "ai.summary" in result.output, result.output
+
+
+def test_one_export_with_a_day_in_its_name_holds_many_days() -> None:
+    Path("exports").mkdir()
+    records = saved(good, lambda number: good(number) | {"summary": ""})
+    Path("exports/tickets-2026-12-20.json").write_text(json.dumps(records), encoding="utf-8")
+    result = health("exports", "--since", str(CHANGE))
+    assert result.exit_code == ExitCode.NO_GO and "40 records before and 40 after" in result.output, result.output
+
+
+def test_a_file_with_a_byte_order_mark_is_read() -> None:
+    Path("data.json").write_text(json.dumps(saved(good, good)), encoding="utf-8-sig")  # as PowerShell writes it
+    result = health("data.json", "--since", str(CHANGE))
+    assert result.exit_code == ExitCode.GO, result.output
+
+
+def test_a_broken_file_in_a_folder_is_left_out_and_named() -> None:
+    Path("data").mkdir()
+    Path("data/good.json").write_text(json.dumps(saved(good, good)), encoding="utf-8")
+    Path("data/broken.json").write_text("{not json", encoding="utf-8")
+    result = health("data", "--since", str(CHANGE))
+    assert result.exit_code == ExitCode.GO, result.output
+    assert "Not readable, so left out: broken.json" in result.output
+
+
+def test_a_csv_file_may_hold_long_texts() -> None:
+    records = saved(good, lambda number: good(number) | ({"summary": "long " * 40_000} if number == 3 else {}))
+    with open("data.csv", "w", encoding="utf-8", newline="") as file:
+        writer = csv.DictWriter(file, list(records[0]))
+        writer.writeheader()
+        writer.writerows(records)
+    result = health("data.csv", "--since", str(CHANGE))
+    assert result.exit_code == ExitCode.GO, result.output
+
+
+def test_a_long_value_is_cut() -> None:
+    text = "I'm sorry, but I can't help with this request. " * 3
+    result = check(saved(good, lambda number: good(number) | {"summary": text}))
+    assert result.exit_code == ExitCode.NO_GO and "I'm sorry" in result.output, result.output
+    assert "with this request" not in result.output

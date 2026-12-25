@@ -3,7 +3,7 @@ import os
 import secrets
 import sys
 import traceback
-from datetime import date
+from datetime import date, datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
@@ -16,14 +16,16 @@ from shiftlock.compare import ask, compare, make_plan, plan_to_save
 from shiftlock.config import CONFIG_FILE, TEMPLATE, load_config
 from shiftlock.domain import Decision
 from shiftlock.errors import ConfigError, ExitCode, ShiftlockError, SuiteImportError
+from shiftlock.health import compare_records, days_of_change, field_names, is_wanted
 from shiftlock.importers.openai_jsonl import import_openai_jsonl
 from shiftlock.mcp import serve_stdio
 from shiftlock.report import load_decision
 from shiftlock.retirements import replacements
+from shiftlock.saved_data import read_tables
 from shiftlock.scan import find_models, provider_for, scan_path
 from shiftlock.security import API_KEY_VARIABLES, configure_logging, ensure_workspace, redact
 from shiftlock.suite import save_suite, untested_settings
-from shiftlock.summary import ACT_ON, decision_summary, estimate_summary, scan_summary
+from shiftlock.summary import ACT_ON, decision_summary, estimate_summary, health_summary, scan_summary, shorten
 
 app = typer.Typer(
     help="Check whether your own prompts still work before you switch LLM models.",
@@ -81,6 +83,41 @@ def scan(
     else:
         typer.echo(scan_summary(result, models, today, days))
     raise typer.Exit(ExitCode.NO_GO if any(item.status in ACT_ON for item in models) else ExitCode.GO)
+
+
+@app.command()
+def health(
+    data: Annotated[
+        Path, typer.Argument(exists=True, help="What your app saved: a JSON, JSONL or CSV file, or a folder.")
+    ],
+    since: Annotated[
+        datetime | None, typer.Option(formats=["%Y-%m-%d"], help="The day on which the model changed.")
+    ] = None,
+    model: Annotated[str | None, typer.Option(help="The old model. The day of its shutdown counts.")] = None,
+    fields: Annotated[
+        list[str] | None,
+        typer.Option("--field", help="Compare only this field that your model writes. Can be repeated."),
+    ] = None,
+    date_field: Annotated[str | None, typer.Option(help="The field with the day on which a record was saved.")] = None,
+) -> None:
+    """Did an AI step break without an error? Compares your app's saved data before and after a model ended."""
+    days = {since.date(): [model] if model else []} if since else days_of_change(model, Path())
+    tables, skipped = read_tables(data, date_field)
+    if not tables:
+        raise ConfigError(f"no dates found in {data}. Name the field that holds them with --date-field")
+    names = {name for table in tables for name in field_names(table)}
+    for wanted in fields or []:
+        if not any(is_wanted(name, [wanted]) for name in names):
+            raise ConfigError(f"no field {wanted} in {data}. It has {shorten(sorted(names), 20)}")
+    tables = [table for table in tables if any(is_wanted(name, fields or []) for name in field_names(table))]
+    comparisons = {day: [compare_records(table, day, fields or []) for table in tables] for day in days}
+    typer.echo(
+        "\n\n".join(health_summary(comparisons[day], models, skipped, bool(fields)) for day, models in days.items())
+    )
+    everything = [item for group in comparisons.values() for item in group]
+    if any(item.alarms for item in everything):
+        raise typer.Exit(ExitCode.NO_GO)
+    raise typer.Exit(ExitCode.GO if any(item.enough for item in everything) else ExitCode.INCONCLUSIVE)
 
 
 @app.command()

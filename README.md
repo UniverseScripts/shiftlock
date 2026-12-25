@@ -23,6 +23,7 @@ export ANTHROPIC_WORKSPACE_ID=...  # only if your key isn't scoped to a workspac
 shiftlock run                    # asks before spending, then prints the verdict
 shiftlock report                 # show the latest verdict again
 shiftlock save                   # no time to test yet? keep the old model's answers before it is gone
+shiftlock health data/           # the model is gone already? find out if your app broke without an error
 ```
 
 To try it without your own data, import `examples/support-bot.jsonl` (20 invented requests to a support bot) or
@@ -125,6 +126,37 @@ A comparison needs the old model's answers, and after its shutdown nobody can as
   **no-go**. But the verdict is **conditional** at best, because there is nothing to compare with.
 
 A request that you change counts as a new one. To ask the old model again for all of them, delete the file.
+
+## Is your AI step still working?
+
+Some apps carry on without an error after their model has ended. A fallback writes the same label every time, or a
+field stays empty, and every run looks fine. `shiftlock health` compares what your app saved before and after that day.
+This example uses invented support tickets:
+
+```text
+$ shiftlock health tickets.json
+Around 2026-12-11, the day on which gpt-5-mini ended:
+
+116 records before and 30 after, by `created_at`
+  category: "other" in 24% -> 100%
+  summary: empty in 0% -> 63%
+
+A new version of your app can do this too. Look at a few records from before and after that day.
+If your model doesn't write that field, name the ones it writes with --field.
+```
+
+- **The data:** a JSON, JSONL or CSV file, or a folder of them, such as an export from your database. Each record needs
+  a date, or each file a date in its name. It takes at least 14 records from before that day and 14 from after it.
+- **The day** comes from the models in your code and in `shiftlock.yaml` that have been shut down. You can also name the
+  old model (`--model gpt-5-mini`) or the day of any other change (`--since 2026-12-11`).
+- **The fields:** name the ones that your model writes, such as `--field category --field summary`. Otherwise every field
+  is compared, and one that has nothing to do with your model can cause a false alarm.
+- **An alarm** (exit code 1) means that a field went empty, one value took over, or nearly all labels or texts are new or
+  repeat. Smaller changes are shown without an alarm (0). 3 means too few records.
+- **What it can't tell you:** whether the texts are still good, and whether the model or a new version of your app
+  caused the change.
+
+It calls no model and sends nothing. The values that it prints come from your data.
 
 ## Checks
 
