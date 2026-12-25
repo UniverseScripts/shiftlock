@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 import yaml
 
+from shiftlock.checks import has_to_call
 from shiftlock.config import TOKEN_LIMITS, FixConfig
 from shiftlock.domain import TestCase
 from shiftlock.errors import ConfigError
@@ -16,6 +17,7 @@ REASONING_GUIDE = "https://developers.openai.com/api/docs/guides/reasoning"
 RESPONSES_GUIDE = "https://developers.openai.com/api/docs/guides/migrate-to-responses"
 CHAT_REFERENCE = "https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create"
 CLAUDE_NOTES = "https://platform.claude.com/docs/en/release-notes/overview"
+CLAUDE_ERRORS = "https://platform.claude.com/docs/en/api/errors"
 
 
 @dataclass(frozen=True)
@@ -72,6 +74,17 @@ NEWER_OPENAI_MODELS = CAN_STOP_REASONING + ALWAYS_REASON + DONT_REASON_BY_DEFAUL
 
 STOP_REASONING = FixConfig(set={"reasoning_effort": "none"})
 ROLE_FUNCTION = "role function"
+FORCED_CALL = "forced tool call"
+ASSISTANT_LAST = "assistant message at the end"
+# Both lists are from Anthropic's page on errors; tried on 2026-12-25 with Haiku 5.5, Sonnet 5.6, Opus 5.5 and Opus 5.6.
+CHOOSE_TOOLS_FREELY = (
+    *("claude-opus-5-5", "claude-opus-5-6", "claude-sonnet-5-5", "claude-sonnet-5-6"),
+    *("claude-fable-5-1", "claude-fable-5-2", "claude-mythos-5-1", "claude-mythos-5-2"),
+)
+START_THEIR_ANSWERS = (
+    *("claude-opus-4-6", "claude-opus-4-7", "claude-opus-4-8", "claude-sonnet-4-6"),
+    *("claude-haiku-5", "claude-sonnet-5", "claude-opus-5", "claude-fable-5", "claude-mythos"),
+)
 TOOLS_ERROR = "function tools conflict with the (default|requested) 'reasoning_effort'"
 SAMPLING_ERRORS = {
     "temperature": "'temperature' does not support",
@@ -132,6 +145,23 @@ KNOWN_REFUSALS = (
     *(
         KnownRefusal(("claude-",), name, f"`{name}` is deprecated for this model", remove(name), CLAUDE_NOTES)
         for name in ("temperature", "top_p")
+    ),
+    KnownRefusal(
+        CHOOSE_TOOLS_FREELY,
+        FORCED_CALL,
+        "tool_choice: type .* not supported",
+        None,
+        CLAUDE_ERRORS,
+        "a forced tool call: your app has to leave `tool_choice` on auto, ask for the tool in the prompt and check "
+        "that the answer calls it",
+    ),
+    KnownRefusal(
+        START_THEIR_ANSWERS,
+        ASSISTANT_LAST,
+        "assistant message prefill",
+        None,
+        CLAUDE_ERRORS,
+        "a conversation that ends with an assistant message: your app has to end it with a user message",
     ),
 )
 
@@ -204,6 +234,10 @@ def sends(case: TestCase, setting: str) -> bool:
         return bool(case.offered_tools)
     if setting == ROLE_FUNCTION:
         return any(message["role"] == "function" for message in case.messages)
+    if setting == FORCED_CALL:
+        return has_to_call(case.wanted_tool)
+    if setting == ASSISTANT_LAST:
+        return bool(case.messages[-1]["role"] == "assistant")
     if setting == "reasoning_effort":
         return case.settings.get(setting) == "none"
     value = case.temperature if setting == "temperature" else case.settings.get(setting)

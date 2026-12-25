@@ -18,7 +18,7 @@ class Outcome(StrEnum):
     TRUNCATED = "truncated"
     REFUSED = "refused"  # by the model, or broken off by the provider, for instance by its content filter
     ERROR = "error"
-    MISSING = "missing"  # the old model is shut down and nobody kept its answer
+    MISSING = "missing"  # never asked: the model is shut down and nobody kept its answer, or it can't get this request
 
 
 class Source(StrEnum):

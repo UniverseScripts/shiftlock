@@ -1,4 +1,4 @@
-{% macro answer(completion) %}<td>{% if completion and completion.outcome.value == "missing" %}<span class="muted">No answer from the old model</span>{% endif %}<pre>{% if completion %}{{ completion.text or "" }}{% for call in completion.tool_calls %}
+{% macro answer(completion) %}<td>{% if completion and completion.outcome.value == "missing" %}<span class="muted">{{ completion.error or "No answer from the old model" }}</span>{% endif %}<pre>{% if completion %}{{ completion.text or "" }}{% for call in completion.tool_calls %}
 {{ call.name }}({{ call.raw_arguments }}){% endfor %}{% endif %}</pre></td>{% endmacro -%}
 <!doctype html>
 <html lang="en">
