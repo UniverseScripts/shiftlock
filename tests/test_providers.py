@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from openai.types.chat import ChatCompletion
 from pydantic import SecretStr
 
 from shiftlock.domain import Outcome
@@ -88,18 +89,18 @@ def test_anthropic_pins_api_version_and_workspace() -> None:
 
 def test_openai_replays_request_and_detects_truncation() -> None:
     adapter = OpenAIChat(SecretStr("test"))
-    message = SimpleNamespace(content='{"intent": "ref', refusal=None, tool_calls=None)
-    response = SimpleNamespace(
-        choices=[SimpleNamespace(message=message, finish_reason="length")],
-        usage=SimpleNamespace(prompt_tokens=40, completion_tokens=5),
-    )
-    recorder = Recorder(response)
+    message = {"role": "assistant", "content": '{"intent": "ref'}
+    choices = [{"index": 0, "message": message, "finish_reason": "length"}]
+    usage = {"prompt_tokens": 40, "completion_tokens": 5, "total_tokens": 45}
+    reply = {"id": "x", "object": "chat.completion", "created": 1, "model": "gpt-x", "choices": choices, "usage": usage}
+    recorder = Recorder(ChatCompletion.model_validate(reply))
     adapter._client = SimpleNamespace(chat=SimpleNamespace(completions=recorder))  # type: ignore[assignment]
     case = schema_case().model_copy(update={"max_tokens": None})
     completion = asyncio.run(adapter.complete(case, "gpt-x", 128))
     assert recorder.request["response_format"]["type"] == "json_schema"
     assert recorder.request["max_completion_tokens"] == 128
     assert completion.outcome is Outcome.TRUNCATED
+    assert (completion.text, completion.input_tokens, completion.output_tokens) == ('{"intent": "ref', 40, 5)
 
 
 def test_openai_sends_settings_and_token_limit_as_logged() -> None:
@@ -160,3 +161,19 @@ def test_closing_an_adapter_closes_its_connections(adapter: type[OpenAIChat] | t
     assert not provider._client.is_closed()
     asyncio.run(provider.close())
     assert provider._client.is_closed()
+
+
+@pytest.mark.parametrize(
+    ("stop_reason", "outcome"),
+    [
+        ("end_turn", Outcome.COMPLETE),
+        ("stop_sequence", Outcome.COMPLETE),
+        ("tool_use", Outcome.COMPLETE),
+        ("max_tokens", Outcome.TRUNCATED),
+        ("refusal", Outcome.REFUSED),
+        ("model_context_window_exceeded", Outcome.REFUSED),
+    ],
+)
+def test_what_claudes_stop_reasons_mean(stop_reason: str, outcome: Outcome) -> None:
+    adapter, _ = claude_with_fake_api(stop_reason)
+    assert asyncio.run(adapter.complete(tool_case(), "claude-x", 100)).outcome is outcome

@@ -4,7 +4,7 @@ import asyncio
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from shiftlock.answers import fingerprint, load_answers, logged_answer, save_answer
+from shiftlock.answers import fingerprint, is_the_logged_model, load_answers, logged_answer, save_answer
 from shiftlock.checks import SCHEMA_READABLE, accept_usual_cut_offs, check_name, evaluate_all, unread_answers
 from shiftlock.config import Config
 from shiftlock.domain import CaseResult, CheckResult, Completion, Decision, Outcome, Role, Source, TestCase, Verdict
@@ -160,7 +160,7 @@ def suggested(config: Config, cases: list[TestCase], results: list[CaseResult]) 
 
 def without_asking(call: Call, config: Config, prices: PriceTable) -> CaseResult:
     """The old model is shut down, so its answer comes from the user's log or stays missing."""
-    logged = logged_answer(call.case)
+    logged = logged_answer(call.case) if is_the_logged_model(call.case, config.baseline.model) else None
     return case_result(call, logged or NO_ANSWER, config, prices, Source.LOG if logged else None)
 
 
@@ -176,6 +176,13 @@ def left_out(
 ) -> list[str]:
     """What the verdict doesn't cover, whatever it says."""
     notes: list[str] = []
+    others = [case for case in cases if not is_the_logged_model(case, config.baseline.model)]
+    if others:
+        names = ", ".join(sorted({case.logged_models[0] for case in others}))
+        notes.append(
+            f"{len(others)} of {len(cases)} request(s) went to another model in your log: {names}, not "
+            f"{config.baseline.model}"
+        )
     if unread := unread_answers(results, check_results, Role.CANDIDATE):
         notes.append(
             f"not compared: the wording of {len(unread)} of {len(cases)} answer(s). "

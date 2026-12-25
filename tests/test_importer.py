@@ -1,10 +1,12 @@
 import json
+import time
 from pathlib import Path
 
 import pytest
 
+from shiftlock.domain import Outcome
 from shiftlock.errors import SuiteImportError
-from shiftlock.importers.openai_jsonl import import_openai_jsonl
+from shiftlock.importers.openai_jsonl import contains_personal_data, import_openai_jsonl
 from tests.conftest import LOOKUP_TOOL, SCHEMA
 
 
@@ -224,3 +226,193 @@ def test_a_phone_number_split_over_a_line_is_still_found(tmp_path: Path) -> None
     assert (
         import_openai_jsonl(write_lines(tmp_path / "log.jsonl", [{"messages": [question]}])).cases[0].has_personal_data
     )
+
+
+GOOD_LINE = json.dumps({"messages": [{"role": "user", "content": "Hello"}]}).encode()
+ODD_LINES = {
+    "a byte that is not UTF-8": GOOD_LINE.replace(b"Hello", b"caf\xe9"),
+    "a tool without a function": json.dumps(
+        {"body": BODY | {"tools": [{"type": "function", "function": None}]}}
+    ).encode(),
+    "a schema that is a text": json.dumps(
+        {"body": BODY | {"response_format": {"type": "json_schema", "json_schema": "x"}}}
+    ).encode(),
+    "an old-style function without a name": json.dumps({"body": BODY | {"functions": [{}]}}).encode(),
+    "lists in lists in lists": b"[" * 100_000,
+    "a number that isn't JSON": b'{"messages": [{"role": "user", "content": "x"}], "temperature": NaN}',
+    "a text as the token limit": json.dumps({"body": BODY | {"max_tokens": "my secret"}}).encode(),
+}
+
+
+@pytest.mark.parametrize("odd", ODD_LINES.values(), ids=ODD_LINES.keys())
+def test_an_odd_line_costs_that_line_and_is_named(tmp_path: Path, odd: bytes) -> None:
+    path = tmp_path / "log.jsonl"
+    path.write_bytes(b"\n".join([GOOD_LINE, odd, GOOD_LINE]) + b"\n")
+    result = import_openai_jsonl(path)
+    assert [case.id for case in result.cases] == ["line-1", "line-3"]
+    [issue] = result.issues
+    assert issue.startswith("line 2: ") and "\n" not in issue and "my secret" not in issue
+    assert ("not saved as UTF-8" in issue) is (b"\xe9" in odd)
+
+
+@pytest.mark.parametrize("body", [{"response_format": {"type": "json_schema", "json_schema": None}}, {"metadata": "a"}])
+def test_an_odd_setting_is_left_to_the_api(tmp_path: Path, body: dict[str, object]) -> None:
+    result = import_openai_jsonl(write_lines(tmp_path / "log.jsonl", [{"body": BODY | body}, BODY | body]))
+    assert len(result.cases) == 2 and not result.issues
+
+
+@pytest.mark.parametrize("encoding", ["utf-8-sig", "utf-16"])
+def test_files_from_windows_programs_are_read_whole(tmp_path: Path, encoding: str) -> None:
+    path = tmp_path / "log.jsonl"
+    path.write_text((GOOD_LINE.decode() + "\r\n") * 2, encoding=encoding, newline="")
+    assert [case.id for case in import_openai_jsonl(path).cases] == ["line-1", "line-2"]
+
+
+def test_half_an_emoji_can_be_stored_and_sent(tmp_path: Path) -> None:
+    path = tmp_path / "log.jsonl"
+    call = {"name": "note", "arguments": json.dumps({"text": "\ud83d"})}
+    record = {"body": {"messages": [{"role": "user", "content": "So happy \ud83d"}]}, "response": "Great \ud83d"}
+    record["body"]["messages"].append({"role": "assistant", "content": None, "function_call": call})
+    [case] = import_openai_jsonl(write_lines(path, [record])).cases
+    assert case.messages[0]["content"] == "So happy \ufffd"
+    assert case.logged and case.logged.text == "Great \ufffd"
+    assert case.model_dump_json().encode()
+
+
+REPLY_SHAPES = {
+    "a text column": json.dumps(ANSWER),
+    "a text column in a batch result": {"status_code": 200, "body": json.dumps(ANSWER)},
+    "without the fields that nobody needs": {"choices": [{"message": {"content": "Hello Ana"}}]},
+    "only the message": {"role": "assistant", "content": "Hello Ana"},
+    "only the words": "Hello Ana",
+    "no finish reason": ANSWER
+    | {"choices": [{"index": 0, "finish_reason": None, "message": {"role": "assistant", "content": "Hello Ana"}}]},
+}
+
+
+@pytest.mark.parametrize("response", REPLY_SHAPES.values(), ids=REPLY_SHAPES.keys())
+@pytest.mark.parametrize("is_batch", [True, False])
+def test_every_usual_shape_of_a_logged_answer_is_read(tmp_path: Path, response: object, is_batch: bool) -> None:
+    record = {"body": BODY, "response": response} if is_batch else BODY | {"response": response}
+    result = import_openai_jsonl(write_lines(tmp_path / "log.jsonl", [record]))
+    [case] = result.cases
+    assert case.logged and case.logged.text == "Hello Ana" and case.logged.outcome is Outcome.COMPLETE
+    assert not case.not_replayed and not result.unreadable_answers
+
+
+def test_a_json_answer_in_a_text_column_stays_the_answer(tmp_path: Path) -> None:
+    [case] = import_openai_jsonl(
+        write_lines(tmp_path / "log.jsonl", [{"body": BODY, "response": '{"label": "ham"}'}])
+    ).cases
+    assert case.logged and case.logged.text == '{"label": "ham"}'
+
+
+@pytest.mark.parametrize("response", [["Hello"], {"output": []}, 5, {"choices": [{"message": {"content": 5}}]}])
+def test_an_answer_that_cannot_be_read_is_named(tmp_path: Path, response: object) -> None:
+    result = import_openai_jsonl(write_lines(tmp_path / "log.jsonl", [{"body": BODY, "response": response}]))
+    assert result.cases[0].logged is None and not result.issues
+    [problem] = result.unreadable_answers
+    assert problem.startswith("line 1: ") and "\n" not in problem
+
+
+def test_an_answer_that_a_filter_broke_off_is_no_whole_answer(tmp_path: Path) -> None:
+    choice = {"index": 0, "finish_reason": "content_filter", "message": {"role": "assistant", "content": "The first"}}
+    record = {"body": BODY, "response": ANSWER | {"choices": [choice]}}
+    [case] = import_openai_jsonl(write_lines(tmp_path / "log.jsonl", [record])).cases
+    assert case.logged and case.logged.outcome is Outcome.REFUSED
+
+
+def test_results_of_another_batch_are_not_taken_for_these_requests(tmp_path: Path) -> None:
+    requests = write_lines(tmp_path / "in.jsonl", [{"custom_id": "a", "body": BODY}, {"custom_id": "b", "body": BODY}])
+    other = [{"custom_id": name, "response": {"status_code": 200, "body": ANSWER}} for name in ("x", "y")]
+    with pytest.raises(SuiteImportError, match="none of the 2 request"):
+        import_openai_jsonl(requests, write_lines(tmp_path / "out.jsonl", other))
+    partly = [other[0], {"custom_id": "a", "response": {"status_code": 200, "body": ANSWER}}]
+    [note] = import_openai_jsonl(requests, write_lines(tmp_path / "out.jsonl", partly)).notes
+    assert "1 of 2 answers" in note
+
+
+CALL = {"name": "lookup_order", "arguments": '{"order_id": "A-1"}'}
+OLD_STYLE = {
+    "messages": [
+        {"role": "user", "content": "Where is A-0?"},
+        {"role": "assistant", "content": None, "function_call": CALL},
+        {"role": "function", "name": "lookup_order", "content": "On its way"},
+        {"role": "user", "content": "And A-1?"},
+    ],
+    "functions": [LOOKUP_TOOL["function"]],
+    "function_call": {"name": "lookup_order"},
+}
+
+
+def test_old_style_functions_are_sent_as_logged_and_understood_as_tools(tmp_path: Path) -> None:
+    message = {"role": "assistant", "content": None, "function_call": CALL}
+    answer = ANSWER | {"choices": [{"index": 0, "finish_reason": "function_call", "message": message}]}
+    [case] = import_openai_jsonl(write_lines(tmp_path / "log.jsonl", [{"body": OLD_STYLE, "response": answer}])).cases
+    assert case.messages == OLD_STYLE["messages"]
+    assert case.settings == {"functions": OLD_STYLE["functions"], "function_call": {"name": "lookup_order"}}
+    assert case.offered_tools == [LOOKUP_TOOL]
+    assert case.wanted_tool == {"type": "function", "function": {"name": "lookup_order"}}
+    assert case.logged and case.logged.tool_calls[0].arguments == {"order_id": "A-1"}
+
+
+def test_an_old_style_call_at_the_end_is_the_expected_answer(tmp_path: Path) -> None:
+    messages = [OLD_STYLE["messages"][0], {"role": "assistant", "content": None, "function_call": CALL}]
+    [case] = import_openai_jsonl(write_lines(tmp_path / "tune.jsonl", [OLD_STYLE | {"messages": messages}])).cases
+    assert case.expected_tool_calls and case.expected_tool_calls[0].name == "lookup_order"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Is 2026-12-25 a holiday?",
+        "Meet on 2026-12-25 10:30, or 25.12.2026",
+        "Open 09.00 - 17.30",
+        "from 2026-12-25 to 2026-12-31",
+        "Add these: 12 7 9 31 4 5 88 23 11",
+        "3.14 2.71 1.41 1.73",
+        "created 1766620800",
+        "created 1766620800123",
+        "pi is 3.14159265358979",
+        "2023\n2024\n2025\n2026\n",
+        "3012 4500 1999 2022 1200 88",
+        "data:image/png;base64,0123456789012345",
+    ],
+)
+def test_dates_and_numbers_are_no_phone_numbers(text: str) -> None:
+    assert not contains_personal_data([{"role": "user", "content": text}])
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "+84 90 123 4567",
+        "0912 345 678",
+        "0912.345.678",
+        "(555) 010-9999",
+        "1-800-555-0199",
+        "06 12 34 56 78",
+        "06.12.34.56.78",
+        "+33 6 12 34 56 78",
+        "13812345678",
+        "4111 1111 1111 1111",
+        "on 2026-12-25 call 0912345678",
+        "ana.maria+shop@mail.example.com",
+        "<ana@example.com>",
+    ],
+)
+def test_phone_numbers_and_emails_are_still_found(text: str) -> None:
+    assert contains_personal_data([{"role": "user", "content": text}])
+
+
+def test_a_picture_in_the_log_does_not_block_the_import() -> None:
+    white = "data:image/png;base64," + "A" * 300_000
+    started = time.perf_counter()
+    assert not contains_personal_data([{"type": "image_url", "image_url": {"url": white}}, "a" * 300_000])
+    assert time.perf_counter() - started < 5
+
+
+def test_the_models_in_the_log_are_kept(tmp_path: Path) -> None:
+    records = [{"body": BODY, "response": ANSWER}, {"messages": BODY["messages"]}]
+    logged, unnamed = import_openai_jsonl(write_lines(tmp_path / "log.jsonl", records)).cases
+    assert logged.logged_models == ["gpt-4o", "gpt-4o-2024-08-06"] and unnamed.logged_models == []

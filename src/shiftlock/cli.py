@@ -3,6 +3,7 @@ import os
 import secrets
 import sys
 import traceback
+from collections import Counter
 from datetime import date, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -36,6 +37,7 @@ from shiftlock.summary import (
     scan_summary,
     shorten,
 )
+from shiftlock.verdict import name_some
 
 app = typer.Typer(
     help="Check whether your own prompts still work before you switch LLM models.",
@@ -205,20 +207,33 @@ def import_suite(
         raise SuiteImportError(f"no valid cases in {file}")
     cases = result.cases
     if result.flagged:
+        names = name_some([case.id for case in result.flagged])
         keep = personal_data is PersonalData.KEEP or (
             personal_data is PersonalData.ASK
             and typer.confirm(
-                f"{len(result.flagged)} case(s) look like they contain emails or phone numbers. Keep them?"
+                f"{len(result.flagged)} case(s) look like they contain emails or phone numbers ({names}). Keep them?"
             )
         )
         if not keep:
             cases = [case for case in cases if not case.has_personal_data]
+    if not cases:
+        raise SuiteImportError(
+            f"nothing is left to import: every case in {file} looks like it contains emails or phone numbers. "
+            "`--personal-data keep` imports them anyway."
+        )
     ensure_workspace()
     path = save_suite(cases, name)
-    typer.echo(f"Imported {len(cases)} case(s) to {path} ({len(result.issues)} skipped).")
+    dropped = len(result.cases) - len(cases)
+    left_out = f", {dropped} left out because of emails or phone numbers" if dropped else ""
+    typer.echo(f"Imported {len(cases)} case(s) to {path} ({len(result.issues)} skipped{left_out}).")
+    if models := Counter(case.logged_models[0] for case in cases if case.logged_models):
+        named = ", ".join(f"{model} ({count})" for model, count in models.most_common())
+        typer.echo(f"Models in the file: {named}.")
     if answered := sum(logged_answer(case) is not None for case in cases):
         typer.echo(f"Answers in the file: {answered}. They count as the old model's once it is shut down.")
-    for note in untested_settings(cases):
+    if unreadable := result.unreadable_answers:
+        typer.echo(f"  - {len(unreadable)} answer(s) couldn't be read and count as missing. The first: {unreadable[0]}")
+    for note in result.notes + untested_settings(cases):
         typer.echo(f"  - {note}")
 
 

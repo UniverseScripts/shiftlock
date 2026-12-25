@@ -14,7 +14,7 @@ MAP_FILE = Path("shiftlock-map.yaml")
 
 ProviderName = Literal["openai", "anthropic"]
 CheckKind = Literal["contains", "not_contains", "regex", "max_latency_ms", "max_cost_usd"]
-NOT_SETTINGS = {"model", "messages", "tools", "tool_choice", "response_format"}
+NOT_SETTINGS = {"model", "messages", "tools", "tool_choice", "functions", "function_call", "response_format"}
 TOKEN_LIMITS = {"max_tokens", "max_completion_tokens"}
 
 

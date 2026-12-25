@@ -132,10 +132,19 @@ The input is a JSONL file in one of two OpenAI chat-completions shapes:
 - **Fine-tuning:** `{"messages": [...], "tools": [...]}`. A final assistant message becomes the
   expected answer, and its tool calls are compared exactly.
 
+Apps from before `tools` send `functions` and `function_call`. shiftlock sends those as logged too, and compares the
+calls in the answers like any other tool call.
+
 If your log also has the old model's answers, import them too. shiftlock needs them once that model is shut down:
 
-- put the API's reply next to the request, as `{"body": {...}, "response": {...}}`;
+- put the answer next to the request, as `{"body": {...}, "response": ...}`. That can be the API's reply, the same reply
+  as a JSON text, or only the model's words;
 - or name the result file of a finished batch: `shiftlock import requests.jsonl --answers results.jsonl`.
+
+The import tells you what it leaves out: every line and every answer that it can't read, and the requests that look like
+they contain emails or phone numbers, if you don't want to keep those. It also names the models in the log. A run
+compares one old model with one new one. If your log says that a request went to another model, the verdict says so, and
+that answer doesn't count as the old model's.
 
 Anthropic runs use the same file: shiftlock translates messages, tools, JSON schemas, `stop` and
 `top_p` for you. Settings with no Anthropic equivalent are named as "not tested".
@@ -255,9 +264,10 @@ Completions requests on 25 December 2026, one short request per setting and mode
 |---|---|---|
 | `max_tokens`, `stop`, `logit_bias` | refused | refused |
 | `temperature`, `top_p`, `logprobs` or a penalty that isn't the default | works only with `reasoning_effort: none` | refused |
-| function tools | work only with `reasoning_effort: none` | refused; they need the Responses API |
+| function tools, also as `functions` | work only with `reasoning_effort: none` | refused; they need the Responses API |
+| a message with the role `function` | refused; your app has to send `tools` and the role `tool` | refused |
 
-- `gpt-5.4-mini` and `gpt-5.4-nano` refuse only the first row.
+- `gpt-5.4-mini` and `gpt-5.4-nano` refuse only the first and the last row.
 - With `reasoning_effort: none`, `gpt-6-luna` answers a request with a penalty with HTTP 500. That looks like an
   outage, but it comes back every time until the penalty is gone.
 - OpenAI documents most of this in its [GPT-6 guide](https://developers.openai.com/api/docs/guides/latest-model/gpt-6-astra).

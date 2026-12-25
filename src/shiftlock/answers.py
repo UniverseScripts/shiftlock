@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 from collections import defaultdict
 from datetime import UTC, datetime
 
@@ -76,8 +77,18 @@ def load_answers(target: ModelTarget) -> dict[str, list[Completion]]:
     return answers
 
 
+def is_the_logged_model(case: TestCase, model: str) -> bool:
+    """Whether the log names this model, or none at all. "gpt-4o" and "gpt-4o-2024-08-06" are the same one."""
+    named = {name.rpartition("/")[2] for name in case.logged_models}
+    return not named or model in {*named, *map(without_date, named)} or without_date(model) in named
+
+
+def without_date(model: str) -> str:
+    return re.sub(r"-(\d{4}-\d\d-\d\d|\d{8}|\d{4}|latest)$", "", model)
+
+
 def logged_answer(case: TestCase) -> Completion | None:
-    """What the app got from the old model, if the imported file says so."""
+    """What the app got from the model in the log, if the imported file says so."""
     if case.logged or (case.expected_text is None and case.expected_tool_calls is None):
         return case.logged
     calls = case.expected_tool_calls or []

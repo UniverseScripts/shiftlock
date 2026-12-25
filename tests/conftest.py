@@ -69,14 +69,14 @@ def openai_with_fake_api(reject: Reject) -> OpenAIChat:
     return adapter
 
 
-def claude_with_fake_api() -> tuple[AnthropicMessages, list[dict[str, Any]]]:
+def claude_with_fake_api(stop_reason: str = "end_turn") -> tuple[AnthropicMessages, list[dict[str, Any]]]:
     """The real Claude adapter and SDK over an in-memory API, and the requests that it gets."""
     sent: list[dict[str, Any]] = []
 
     def handle(request: httpx2.Request) -> httpx2.Response:
         sent.append(json.loads(request.content))
         answer = {"id": "x", "type": "message", "role": "assistant", "model": sent[-1]["model"]}
-        answer |= {"content": [{"type": "text", "text": "ok"}], "stop_reason": "end_turn"}
+        answer |= {"content": [{"type": "text", "text": "ok"}], "stop_reason": stop_reason}
         return httpx2.Response(200, json=answer | {"usage": {"input_tokens": 5, "output_tokens": 1}})
 
     adapter = AnthropicMessages(SecretStr("test"))

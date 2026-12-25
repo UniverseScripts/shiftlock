@@ -110,7 +110,8 @@ def evaluate(
     else:
         text = (completion.text or "").strip()
         answered = completion.outcome is not Outcome.REFUSED and bool(text or completion.tool_calls)
-        problem = "the model refused" if completion.outcome is Outcome.REFUSED else "the answer is empty"
+        refused = "the model refused, or its provider broke the answer off"
+        problem = refused if completion.outcome is Outcome.REFUSED else "the answer is empty"
         outcomes.append(("answered", True, answered, "" if answered else problem))
         if answered and not completion.tool_calls:
             if any(kind == "json" for kind, _ in old_contents):
@@ -120,7 +121,7 @@ def evaluate(
             elif result.role is Role.CANDIDATE and (labels := labels_in(old_answers)):
                 changed = "" if text in labels else f"{shown((old_answers[0].text or '').strip())} -> {shown(text)}"
                 outcomes.append(("same_label_as_baseline", False, not changed, changed))
-    if case.tools:
+    if case.offered_tools:
         outcomes += tool_checks(case, completion)
         if case.expected_tool_calls is None and old_answers and result.role is Role.CANDIDATE:
             outcomes.append(("same_tools_as_baseline", False, *same_tools(completion, old_answers)))
@@ -161,10 +162,16 @@ def schema_match(parsed: Any, schema: dict[str, Any]) -> tuple[bool | None, str]
     return False, f"{path}: {error.message[:200]}"
 
 
+def has_to_call(wanted: str | dict[str, Any] | None) -> bool:
+    if isinstance(wanted, dict) and wanted.get("type") == "allowed_tools":
+        return bool(wanted["allowed_tools"]["mode"] == "required")
+    return wanted == "required" or isinstance(wanted, dict)
+
+
 def tool_checks(case: TestCase, answer: Completion) -> list[Check]:
-    schemas = {tool["function"]["name"]: tool["function"].get("parameters") for tool in case.tools}
-    must_call = case.tool_choice == "required" or isinstance(case.tool_choice, dict)
-    problems = ["a tool call was required but none was made"] if must_call and not answer.tool_calls else []
+    schemas = {tool["function"]["name"]: tool["function"].get("parameters") for tool in case.offered_tools}
+    missing = has_to_call(case.wanted_tool) and not answer.tool_calls
+    problems = ["a tool call was required but none was made"] if missing else []
     unreadable: list[str] = []
     for call in answer.tool_calls:
         if call.name not in schemas:

@@ -28,6 +28,8 @@ class KnownRefusal:
     fix: FixConfig | None
     source: str | None = None
     """The provider's page on this change. None if we only saw it in our own test."""
+    dead_end: str = ""
+    """What to tell the user if no setting helps."""
 
 
 @dataclass(frozen=True)
@@ -69,6 +71,7 @@ DONT_REASON_BY_DEFAULT = ("gpt-5.4-mini", "gpt-5.4-nano")
 NEWER_OPENAI_MODELS = CAN_STOP_REASONING + ALWAYS_REASON + DONT_REASON_BY_DEFAULT
 
 STOP_REASONING = FixConfig(set={"reasoning_effort": "none"})
+ROLE_FUNCTION = "role function"
 TOOLS_ERROR = "function tools conflict with the (default|requested) 'reasoning_effort'"
 SAMPLING_ERRORS = {
     "temperature": "'temperature' does not support",
@@ -92,7 +95,23 @@ KNOWN_REFUSALS = (
         KnownRefusal(("gpt-6-luna",), name, f"{SAMPLING_ERRORS[name]}|^HTTP 500", remove(name))
         for name in ("presence_penalty", "frequency_penalty")
     ),
-    KnownRefusal(ALWAYS_REASON, "tools", TOOLS_ERROR, None, GPT_6_GUIDE),
+    KnownRefusal(
+        ALWAYS_REASON,
+        "tools",
+        TOOLS_ERROR,
+        None,
+        GPT_6_GUIDE,
+        "function tools here: OpenAI offers them for this model only in its Responses API, "
+        "which shiftlock can't test yet",
+    ),
+    KnownRefusal(
+        NEWER_OPENAI_MODELS,
+        ROLE_FUNCTION,
+        r"\.role' does not support 'function'",
+        None,
+        CHAT_REFERENCE,
+        "messages with the role `function`: your app has to send `tools` and the role `tool` instead of `functions`",
+    ),
     KnownRefusal(
         ALWAYS_REASON,
         "reasoning_effort",
@@ -144,10 +163,7 @@ def suggest_fix(
         if known.fix and not (known.fix.set.items() <= start.set.items() and {*known.fix.remove} <= {*start.remove})
     ]
     dead_ends = [
-        f"no setting makes {model} accept {known.setting.replace('tools', 'function tools')} here: OpenAI offers them "
-        f"for this model only in its Responses API, which shiftlock can't test yet ({known.source})"
-        for known in refused
-        if not known.fix
+        f"no setting makes {model} accept {known.dead_end} ({known.source})" for known in refused if not known.fix
     ]
     limit = higher_limit(model, cases, cut_off, default_limit) if cut_off else {}
     if not missing and not dead_ends and not limit:
@@ -185,7 +201,9 @@ def sends(case: TestCase, setting: str) -> bool:
     if setting == "max_tokens":
         return case.max_tokens is not None and case.max_tokens_field == "max_tokens"
     if setting == "tools":
-        return bool(case.tools)
+        return bool(case.offered_tools)
+    if setting == ROLE_FUNCTION:
+        return any(message["role"] == "function" for message in case.messages)
     if setting == "reasoning_effort":
         return case.settings.get(setting) == "none"
     value = case.temperature if setting == "temperature" else case.settings.get(setting)
