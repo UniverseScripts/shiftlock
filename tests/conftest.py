@@ -32,9 +32,6 @@ class FakeProvider:
             raise response
         return response
 
-    def unsent_settings(self, case: TestCase) -> list[str]:
-        return []
-
 
 def openai_with_fake_api(reject: Reject) -> OpenAIChat:
     """The real OpenAI adapter and SDK over an in-memory API. `reject` returns an error message for a 400, or None."""

@@ -10,8 +10,9 @@ from typing import Annotated
 
 import typer
 
+from shiftlock.answers import ANSWERS, is_answer, logged_answer
 from shiftlock.assistant import assistant_server
-from shiftlock.compare import compare, make_plan
+from shiftlock.compare import ask, compare, make_plan, plan_to_save
 from shiftlock.config import CONFIG_FILE, TEMPLATE, load_config
 from shiftlock.domain import Decision
 from shiftlock.errors import ConfigError, ExitCode, ShiftlockError, SuiteImportError
@@ -118,13 +119,16 @@ def init(
 @app.command("import")
 def import_suite(
     file: Annotated[Path, typer.Argument(exists=True, dir_okay=False, help="OpenAI chat-completions JSONL.")],
+    answers: Annotated[
+        Path | None, typer.Option(exists=True, dir_okay=False, help="The Batch API's result file for these requests.")
+    ] = None,
     name: Annotated[str, typer.Option(help="Suite name.")] = "default",
     personal_data: Annotated[
         PersonalData, typer.Option(help="What to do with cases that look like they contain personal data.")
     ] = PersonalData.ASK,
 ) -> None:
     """Import test cases from a Batch-API or fine-tuning JSONL file. Nothing leaves your machine."""
-    result = import_openai_jsonl(file)
+    result = import_openai_jsonl(file, answers)
     for issue in result.issues:
         typer.echo(f"skipped {issue}", err=True)
     if not result.cases:
@@ -142,6 +146,8 @@ def import_suite(
     ensure_workspace()
     path = save_suite(cases, name)
     typer.echo(f"Imported {len(cases)} case(s) to {path} ({len(result.issues)} skipped).")
+    if answered := sum(logged_answer(case) is not None for case in cases):
+        typer.echo(f"Answers in the file: {answered}. They count as the old model's once it is shut down.")
     for note in untested_settings(cases):
         typer.echo(f"  - {note}")
 
@@ -150,6 +156,37 @@ def import_suite(
 def estimate(config_path: ConfigOption = CONFIG_FILE) -> None:
     """Estimate calls, tokens and worst-case cost without calling any API."""
     typer.echo(estimate_summary(make_plan(load_config(config_path))))
+
+
+@app.command()
+def save(
+    config_path: ConfigOption = CONFIG_FILE,
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Skip the cost confirmation.")] = False,
+) -> None:
+    """Save the old model's answers now, so that you can still compare after its shutdown."""
+    config = load_config(config_path)
+    plan, model = plan_to_save(config), config.baseline.model
+    if plan.saved_answers < len(plan.known):
+        typer.echo(f"{model} is shut down, so it can't answer any more. {plan.saved_answers} answer(s) are saved.")
+        raise typer.Exit(ExitCode.INCONCLUSIVE)
+    if not plan.calls:
+        typer.echo(f"All {plan.saved_answers} answer(s) from {model} are already saved in {ANSWERS}.")
+        return
+    plan.require_prices()
+    typer.echo(estimate_summary(plan))
+    if not yes and not typer.confirm(f"Ask {model} now? This calls the provider API with your key"):
+        raise typer.Exit(ExitCode.GO)
+
+    outcome = ask(plan)
+    left = len(plan_to_save(config).calls)
+    typer.echo(f"Saved {len(plan.calls) - left} answer(s) from {model} in {ANSWERS}.")
+    if not left:
+        typer.echo("Keep that file: after the shutdown nobody can make it again.")
+        return
+    incomplete = [result.completion for result in outcome.results if not is_answer(result.completion)]
+    why = outcome.shut_down or next((item.error or "cut off at the token limit" for item in incomplete), None)
+    typer.echo(f"{left} answer(s) are missing: {why or 'the cost limit was reached'}")
+    raise typer.Exit(ExitCode.COST_CAP if outcome.cost_cap_reached else ExitCode.INCONCLUSIVE)
 
 
 @app.command()

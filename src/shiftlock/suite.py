@@ -6,7 +6,7 @@ from pydantic import ValidationError
 
 from shiftlock.domain import TestCase
 from shiftlock.errors import ConfigError
-from shiftlock.providers.base import Provider
+from shiftlock.providers import unsent_settings
 from shiftlock.security import WORKSPACE, write_private_file
 
 SUITES = WORKSPACE / "suites"
@@ -23,19 +23,19 @@ def load_suite(path: Path) -> list[TestCase]:
         raise ConfigError(f"suite {path} not found. Run `shiftlock import` first.")
     try:
         return [
-            TestCase.model_validate_json(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()
+            TestCase.model_validate_json(line) for line in path.read_text(encoding="utf-8").split("\n") if line.strip()
         ]
     except ValidationError as error:
         raise ConfigError(f"suite {path} is corrupt: {error.error_count()} invalid records") from error
 
 
-def untested_settings(cases: list[TestCase], providers: Iterable[Provider] = ()) -> list[str]:
+def untested_settings(cases: list[TestCase], providers: Iterable[str] = ()) -> list[str]:
     """One line naming the logged settings that a run doesn't send, or nothing if it sends them all."""
     providers = list(providers)
     counts = Counter(
         name
         for case in cases
-        for name in {*case.not_replayed, *(name for provider in providers for name in provider.unsent_settings(case))}
+        for name in {*case.not_replayed, *(name for provider in providers for name in unsent_settings(provider, case))}
     )
     if not counts:
         return []

@@ -158,7 +158,8 @@ class Assistant:
                 "Check the new model",
                 "Send this project's own logged requests to the old and the new model, compare the answers and return "
                 "a go or no-go verdict with what broke. Costs money on the user's API keys: call estimate_check first "
-                "and get the user's agreement to an amount. A long check goes on in the background: see get_check.",
+                "and get the user's agreement to an amount. The old model's answers are kept on disk, so later checks "
+                "still work after its shutdown. A long check goes on in the background: see get_check.",
                 self.run_check,
                 {
                     "max_cost_usd": {

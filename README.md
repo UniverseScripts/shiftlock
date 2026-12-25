@@ -22,6 +22,7 @@ export ANTHROPIC_API_KEY=...     # and/or OPENAI_API_KEY
 export ANTHROPIC_WORKSPACE_ID=...  # only if your key isn't scoped to a workspace
 shiftlock run                    # asks before spending, then prints the verdict
 shiftlock report                 # show the latest verdict again
+shiftlock save                   # no time to test yet? keep the old model's answers before it is gone
 ```
 
 To try it without your own data, import `examples/support-bot.jsonl` (20 invented requests to a support bot) or
@@ -80,7 +81,7 @@ env_vars = ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]
 |---|---|---|
 | `find_retiring_models` | Lists your models, their shutdown dates and every place in the code | Free |
 | `estimate_check` | Shows the number of calls and the worst-case cost | Free |
-| `run_check` | Runs the comparison and gives the verdict | Your API credit, up to the amount you agree to |
+| `run_check` | Runs the comparison, gives the verdict and keeps the old model's answers | Your API credit, up to the amount you agree to |
 | `get_check`, `stop_check` | Shows the result or the progress, or stops a running check | Free |
 
 - A check needs the setup from the quick start: `shiftlock init` and `shiftlock import`.
@@ -103,8 +104,27 @@ The input is a JSONL file in one of two OpenAI chat-completions shapes:
 - **Fine-tuning:** `{"messages": [...], "tools": [...]}`. A final assistant message becomes the
   expected answer, and its tool calls are compared exactly.
 
+If your log also has the old model's answers, import them too. shiftlock needs them once that model is shut down:
+
+- put the API's reply next to the request, as `{"body": {...}, "response": {...}}`;
+- or name the result file of a finished batch: `shiftlock import requests.jsonl --answers results.jsonl`.
+
 Anthropic runs use the same file: shiftlock translates messages, tools, JSON schemas, `stop` and
 `top_p` for you. Settings with no Anthropic equivalent are named as "not tested".
+
+## When the old model is shut down
+
+A comparison needs the old model's answers, and after its shutdown nobody can ask for them. So shiftlock keeps them.
+
+- **`shiftlock run` saves every answer of the old model** in `.shiftlock/answers.jsonl` and uses it again later. A
+  second run calls only the new model, so it also costs less.
+- **`shiftlock save` asks only the old model.** Use it when the shutdown is close and you can't test yet.
+- **Keep that file.** Git ignores it, because it holds your data, and after the shutdown it can't be made again.
+- **No saved answers?** Then shiftlock takes them from your log (see [Input](#input)).
+- **No old answer at all?** The format and your own rules are still checked, so a broken request is still a
+  **no-go**. But the verdict is **conditional** at best, because there is nothing to compare with.
+
+A request that you change counts as a new one. To ask the old model again for all of them, delete the file.
 
 ## Checks
 
@@ -140,12 +160,14 @@ the change. shiftlock doesn't edit your code.
 ## Verdict rules (v1, strict)
 
 1. **no-go:** any blocking check that passed on the baseline fails on the candidate. One case is
-   enough, and so is one failed try when `samples_per_case` is above 1 (new configs use 3).
+   enough, and so is one failed try when `samples_per_case` is above 1 (new configs use 3). If the old
+   model is gone and left no answer, a failed blocking check counts on its own.
 2. **inconclusive:**
    - fewer than `min_cases` usable cases (default 20);
    - or more than `max_error_rate` of calls failed (default 10%).
    - Truncated and errored outputs don't count as usable.
-3. **conditional:** an advisory check regressed, or cost or median latency rose by more than 20%.
+3. **conditional:** an advisory check regressed, cost or median latency rose by more than 20%, or a
+   request has no answer from the old model.
 4. **go:** none of the above.
 
 Exit codes:

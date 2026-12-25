@@ -4,8 +4,8 @@ from typing import Any
 import openai
 from pydantic import SecretStr
 
-from shiftlock.domain import Completion, Outcome, TestCase, ToolCall
-from shiftlock.importers.openai_jsonl import parse_arguments
+from shiftlock.domain import Completion, TestCase
+from shiftlock.importers.openai_jsonl import to_completion
 from shiftlock.providers.base import provider_error
 
 
@@ -41,34 +41,4 @@ class OpenAIChat:
             raise provider_error(error.message, error.status_code, error.response.headers.get("retry-after")) from None
         except openai.APIConnectionError as error:
             raise provider_error(str(error), None, None) from None
-        latency_ms = round((time.perf_counter() - started) * 1000)
-
-        choice = response.choices[0]
-        message = choice.message
-        tool_calls = [
-            ToolCall(
-                name=call.function.name,
-                arguments=parse_arguments(call.function.arguments),
-                raw_arguments=call.function.arguments,
-            )
-            for call in message.tool_calls or []
-            if call.type == "function"
-        ]
-        if choice.finish_reason == "length":
-            outcome = Outcome.TRUNCATED
-        elif message.refusal:
-            outcome = Outcome.REFUSED
-        else:
-            outcome = Outcome.COMPLETE
-        return Completion(
-            api="openai.chat.completions",
-            text=message.content,
-            tool_calls=tool_calls,
-            input_tokens=response.usage.prompt_tokens if response.usage else None,
-            output_tokens=response.usage.completion_tokens if response.usage else None,
-            latency_ms=latency_ms,
-            outcome=outcome,
-        )
-
-    def unsent_settings(self, case: TestCase) -> list[str]:
-        return []
+        return to_completion(response, latency_ms=round((time.perf_counter() - started) * 1000))

@@ -76,9 +76,6 @@ class AnthropicMessages:
             outcome=outcomes.get(response.stop_reason or "", Outcome.COMPLETE),
         )
 
-    def unsent_settings(self, case: TestCase) -> list[str]:
-        return sorted(set(case.settings) - TRANSLATED_SETTINGS)
-
 
 def translate_messages(messages: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
     system_parts: list[str] = []

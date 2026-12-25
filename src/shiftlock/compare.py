@@ -1,23 +1,25 @@
 """One comparison: both models answer the suite, the rules judge the answers, and a report is written."""
 
 import asyncio
-from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
+from shiftlock.answers import fingerprint, load_answers, logged_answer, save_answer
 from shiftlock.checks import evaluate_all
 from shiftlock.config import Config
-from shiftlock.domain import CaseResult, CheckResult, Decision, Role, TestCase, Verdict
+from shiftlock.domain import CaseResult, CheckResult, Completion, Decision, Outcome, Role, Source, TestCase, Verdict
 from shiftlock.errors import ConfigError, RunStoppedError
-from shiftlock.estimate import Estimate, estimate_run
+from shiftlock.estimate import Call, Estimate, estimate_run, planned_calls
 from shiftlock.fix import apply_fix_to_suite, suggest_fix
-from shiftlock.pricing import PriceTable, load_prices
-from shiftlock.providers import create_provider
-from shiftlock.providers.base import Provider
+from shiftlock.pricing import PriceTable, find_price, load_prices
+from shiftlock.providers import create_provider, unsent_settings
 from shiftlock.report import new_run_id, write_run
-from shiftlock.runner import Progress, run_suite
+from shiftlock.retirements import has_ended
+from shiftlock.runner import Progress, RunOutcome, case_result, run_suite
 from shiftlock.suite import load_suite, untested_settings
 from shiftlock.verdict import decide, rejection_errors
+
+NO_ANSWER = Completion(api="none", latency_ms=0, outcome=Outcome.MISSING)
 
 
 @dataclass(frozen=True)
@@ -26,7 +28,13 @@ class Plan:
     cases: list[TestCase]
     fixed_cases: list[TestCase]
     prices: PriceTable
+    calls: list[Call]
+    known: list[CaseResult]  # the old model's answers that need no call
     estimate: Estimate
+
+    @property
+    def saved_answers(self) -> int:
+        return sum(result.source is Source.SAVED for result in self.known)
 
     def require_prices(self) -> None:
         """A cost cap only holds when every model has a price."""
@@ -50,39 +58,73 @@ def make_plan(config: Config) -> Plan:
     cases = load_suite(config.suite)
     fixed_cases = apply_fix_to_suite(cases, config.fix) if config.fix else []
     prices = load_prices(config.prices)
-    return Plan(config, cases, fixed_cases, prices, estimate_run(cases, config, prices))
+    answers = load_answers(config.baseline)
+    old = config.baseline
+    # A cost limit needs a price for every call, and nobody publishes one for a model that has ended.
+    ask_old = not has_ended(old.model) or find_price(prices, old.provider, old.model) is not None
+    calls: list[Call] = []
+    known: list[CaseResult] = []
+    for call in planned_calls(cases, fixed_cases, config.samples_per_case):
+        saved = answers.get(fingerprint(call.case), []) if call.role is Role.BASELINE else []
+        if call.sample < len(saved):
+            known.append(case_result(call, saved[call.sample], config, prices, Source.SAVED))
+        elif call.role is Role.BASELINE and not ask_old:
+            known.append(without_asking(call, config, prices))
+        else:
+            calls.append(call)
+    return Plan(config, cases, fixed_cases, prices, calls, known, estimate_run(calls, config, prices))
+
+
+def plan_to_save(config: Config) -> Plan:
+    """Only the calls to the old model, for answers that aren't saved yet."""
+    plan = make_plan(config.model_copy(update={"fix": None}))
+    calls = [call for call in plan.calls if call.role is Role.BASELINE]
+    return replace(plan, calls=calls, estimate=estimate_run(calls, config, plan.prices))
+
+
+def ask(plan: Plan, progress: Progress | None = None) -> RunOutcome:
+    """Make the planned calls, and save each answer of the old model at once: a stopped run keeps what it paid for."""
+    names = {role: plan.config.target(role).provider for role in {call.role for call in plan.calls}}
+    providers = {name: create_provider(name) for name in set(names.values())}
+    by_role = {role: providers[name] for role, name in names.items()}
+    return asyncio.run(run_suite(plan.calls, plan.config, by_role, plan.prices, progress=progress, keep=save_answer))
 
 
 def compare(plan: Plan, progress: Progress | None = None) -> Comparison:
     progress = progress or Progress()
     config, cases, fixed_cases = plan.config, plan.cases, plan.fixed_cases
-    providers: dict[str, Provider] = {}
-    for target in (config.baseline, config.candidate):
-        providers.setdefault(target.provider, create_provider(target.provider))
-    by_role = {Role.BASELINE: providers[config.baseline.provider], Role.CANDIDATE: providers[config.candidate.provider]}
     if config.fix:
-        candidate = by_role[Role.CANDIDATE_WITH_FIX] = by_role[Role.CANDIDATE]
-        unsent = {name for case in fixed_cases for name in candidate.unsent_settings(case)} & config.fix.set.keys()
+        provider = config.candidate.provider
+        unsent = {name for case in fixed_cases for name in unsent_settings(provider, case)} & config.fix.set.keys()
         if unsent:
-            raise ConfigError(f"fix: shiftlock can't send {', '.join(sorted(unsent))} to {config.candidate.provider}")
+            raise ConfigError(f"fix: shiftlock can't send {', '.join(sorted(unsent))} to {provider}")
 
-    outcome = asyncio.run(run_suite(cases, config, by_role, plan.prices, progress=progress))
+    outcome = ask(plan, progress)
     if progress.cut_short:
         calls = f"{progress.done} of {plan.estimate.calls} calls"
         cost = "" if outcome.spent_usd is None else f" Cost: at most ${outcome.spent_usd:.4f}."
         raise RunStoppedError(f"Stopped after {calls}, so there is no verdict.{cost}")
-    as_sent = [result for result in outcome.results if result.role is not Role.CANDIDATE_WITH_FIX]
-    check_results, verdict = judge(cases, as_sent, config, providers.values())
+    results = plan.known + outcome.results
+    if outcome.shut_down:
+        answered = {(result.case_id, result.sample) for result in results if result.role is Role.BASELINE}
+        results += [
+            without_asking(call, config, plan.prices)
+            for call in plan.calls
+            if call.role is Role.BASELINE and (call.case.id, call.sample) not in answered
+        ]
+    results.sort(key=lambda result: (result.case_id, result.sample, result.role.value))
+    outcome = replace(outcome, results=results)
+
+    as_sent = [result for result in results if result.role is not Role.CANDIDATE_WITH_FIX]
+    check_results, verdict = judge(cases, as_sent, config)
     checks_with_fix, verdict_with_fix = None, None
     if config.fix:
-        checks_with_fix, verdict_with_fix = judge(
-            fixed_cases, with_fix_as_candidate(outcome.results), config, providers.values()
-        )
+        checks_with_fix, verdict_with_fix = judge(fixed_cases, with_fix_as_candidate(results), config)
         checks_with_fix = [
             check.model_copy(update={"role": Role.CANDIDATE_WITH_FIX}) if check.role is Role.CANDIDATE else check
             for check in checks_with_fix
         ]
-        errors = rejection_errors(with_fix_as_candidate(outcome.results))
+        errors = rejection_errors(with_fix_as_candidate(results))
         if suggestion := suggest_fix(config.candidate.model, errors, fixed_cases, config.fix):
             verdict_with_fix.reasons.append(str(suggestion))
     elif suggestion := suggest_fix(config.candidate.model, rejection_errors(as_sent), cases):
@@ -91,12 +133,16 @@ def compare(plan: Plan, progress: Progress | None = None) -> Comparison:
     return Comparison(directory.name, directory / "report.html", verdict.decision, outcome.cost_cap_reached)
 
 
-def judge(
-    cases: list[TestCase], results: list[CaseResult], config: Config, providers: Iterable[Provider]
-) -> tuple[list[CheckResult], Verdict]:
+def without_asking(call: Call, config: Config, prices: PriceTable) -> CaseResult:
+    """The old model is shut down, so its answer comes from the user's log or stays missing."""
+    logged = logged_answer(call.case)
+    return case_result(call, logged or NO_ANSWER, config, prices, Source.LOG if logged else None)
+
+
+def judge(cases: list[TestCase], results: list[CaseResult], config: Config) -> tuple[list[CheckResult], Verdict]:
     check_results = evaluate_all(cases, results, config.checks)
     verdict = decide(cases, results, check_results, config.thresholds, config.samples_per_case)
-    verdict.reasons.extend(untested_settings(cases, providers))
+    verdict.reasons.extend(untested_settings(cases, {config.baseline.provider, config.candidate.provider}))
     return check_results, verdict
 
 

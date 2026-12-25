@@ -1,5 +1,6 @@
 import json
 import secrets
+from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -15,10 +16,20 @@ from shiftlock.security import WORKSPACE, write_private_file
 
 RUNS = WORKSPACE / "runs"
 TITLE_AS_SENT = "As you send it now"
+OLD_ANSWERS = {"asked": "asked now", "saved": "saved earlier", "log": "from your log", "missing": "missing"}
 
 
 def title_with_fix(summary: str) -> str:
     return f"With your fix ({summary})"
+
+
+def old_answers(decision: dict[str, Any]) -> str:
+    """Where the old model's answers come from, or nothing if this run asked for all of them."""
+    counts = decision.get("old_answers", {})
+    if counts.keys() <= {"asked"}:
+        return ""
+    named = ", ".join(f"{counts[key]} {words}" for key, words in OLD_ANSWERS.items() if key in counts)
+    return f"{decision['baseline']['model']}'s answers: {named}"
 
 
 def new_run_id() -> str:
@@ -44,6 +55,7 @@ def write_run(
         "samples_per_case": config.samples_per_case,
         "cost_cap_reached": outcome.cost_cap_reached,
         "spent_usd": outcome.spent_usd,
+        "old_answers": Counter(result.source or "missing" for result in results if result.role is Role.BASELINE),
         "verdict": verdict.model_dump(mode="json"),
     }
     sections = [
@@ -78,7 +90,9 @@ def render_html(decision: dict[str, Any], sections: list[dict[str, Any]]) -> str
     environment = Environment(
         loader=PackageLoader("shiftlock", "templates"), autoescape=select_autoescape(default=True)
     )
-    return environment.get_template("report.html.j2").render(decision=decision, sections=sections)
+    return environment.get_template("report.html.j2").render(
+        decision=decision, sections=sections, old_answers=old_answers(decision)
+    )
 
 
 def candidate_failures(

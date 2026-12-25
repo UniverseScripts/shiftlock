@@ -6,10 +6,20 @@ from statistics import median
 
 from shiftlock.checks import UNSCORED_OUTCOMES
 from shiftlock.config import Thresholds
-from shiftlock.domain import CaseResult, CheckResult, Decision, Outcome, Role, TestCase, Verdict
+from shiftlock.domain import (
+    REJECTED_REQUEST_CODES,
+    CaseResult,
+    CheckResult,
+    Decision,
+    Outcome,
+    Role,
+    Source,
+    TestCase,
+    Verdict,
+)
 
-REJECTED_REQUEST_CODES = {400, 422}
 MAX_NAMED_FAILURES = 3
+UNUSABLE_OUTCOMES = UNSCORED_OUTCOMES - {Outcome.MISSING}
 Measure = Callable[[list[CaseResult]], float | None]
 
 
@@ -27,7 +37,17 @@ def decide(
         case.id
         for case in cases
         if len(results_by_case[case.id]) == 2 * samples_per_case
-        and all(result.completion.outcome not in UNSCORED_OUTCOMES for result in results_by_case[case.id])
+        and all(result.completion.outcome not in UNUSABLE_OUTCOMES for result in results_by_case[case.id])
+    }
+    incomplete = {result.case_id for result in results if result.completion.outcome is Outcome.MISSING}
+    unanswered = {
+        case_id
+        for case_id in incomplete
+        if all(
+            result.completion.outcome is Outcome.MISSING
+            for result in results_by_case[case_id]
+            if result.role is Role.BASELINE
+        )
     }
 
     outcomes: dict[tuple[str, str, Role], list[bool]] = defaultdict(list)
@@ -41,6 +61,7 @@ def decide(
     regressions = sorted(f"{case_id}: request_rejected" for case_id in rejected)
     advisory_regressions: list[str] = []
     failed_checks: list[str] = []
+    failed_alone: list[str] = []
     for case_id, check_name, role in sorted(outcomes):
         if role is not Role.CANDIDATE:
             continue
@@ -50,14 +71,14 @@ def decide(
             if blocking[check_name]:
                 tries = outcomes[(case_id, check_name, role)]
                 failed = f"failed {tries.count(False)} of {len(tries)} tries " if len(tries) > 1 else ""
-                failed_checks.append(f"{case_id} {failed}({check_name})")
+                (failed_alone if case_id in unanswered else failed_checks).append(f"{case_id} {failed}({check_name})")
 
-    usable_results = [result for result in results if result.case_id in usable]
+    comparable = [result for result in results if result.case_id in usable - incomplete]
     error_rate = (
         sum(result.completion.outcome is Outcome.ERROR for result in results) / len(results) if results else 1.0
     )
-    cost_change = relative_change(usable_results, total_cost)
-    latency_change = relative_change(usable_results, median_latency)
+    cost_change = relative_change(comparable, total_cost)
+    latency_change = relative_change(comparable, median_latency)
 
     reasons: list[str] = []
     if rejected:
@@ -67,15 +88,22 @@ def decide(
             for result in results_by_case[case_id]
             if result.role is Role.CANDIDATE and result.completion.error
         )
-        reasons.append(
-            f"candidate rejected {len(rejected)} of {len(cases)} request(s) the baseline accepted, e.g. {example}"
-        )
+        accepted = "" if rejected & unanswered else " the baseline accepted"
+        reasons.append(f"candidate rejected {len(rejected)} of {len(cases)} request(s){accepted}, e.g. {example}")
     if failed_checks:
-        named = ", ".join(failed_checks[:MAX_NAMED_FAILURES])
-        more = len(failed_checks) - MAX_NAMED_FAILURES
         reasons.append(
-            f"{len(failed_checks)} blocking check(s) passed on the baseline but failed on the candidate: {named}"
-            + (f" and {more} more" if more > 0 else "")
+            f"{len(failed_checks)} blocking check(s) passed on the baseline but failed on the candidate: "
+            + name_some(failed_checks)
+        )
+    if failed_alone:
+        reasons.append(
+            f"{len(failed_alone)} blocking check(s) failed on the candidate, with no old answer to compare: "
+            + name_some(failed_alone)
+        )
+    if unanswered:
+        reasons.append(
+            f"{len(unanswered)} of {len(cases)} request(s) have no answer from the old model, so only the format and "
+            "your own rules were checked for them"
         )
     if len(usable) < thresholds.min_cases:
         reasons.append(f"only {len(usable)} usable case(s); at least {thresholds.min_cases} are needed")
@@ -97,7 +125,10 @@ def decide(
         decision = Decision.CONDITIONAL
     else:
         decision = Decision.GO
-        reasons.append("no regressions, and cost and latency are within limits")
+        changes = {"cost": cost_change, "latency": latency_change}
+        known = [name for name, change in changes.items() if change is not None]
+        within = f", and {' and '.join(known)} {'are' if len(known) > 1 else 'is'} within limits" if known else ""
+        reasons.append(f"no regressions{within}")
 
     return Verdict(
         decision=decision,
@@ -112,6 +143,11 @@ def decide(
         cost_change=cost_change,
         latency_change=latency_change,
     )
+
+
+def name_some(failures: list[str]) -> str:
+    more = len(failures) - MAX_NAMED_FAILURES
+    return ", ".join(failures[:MAX_NAMED_FAILURES]) + (f" and {more} more" if more > 0 else "")
 
 
 def rejected_by_candidate(results_by_case: dict[str, list[CaseResult]]) -> set[str]:
@@ -139,7 +175,8 @@ def total_cost(results: list[CaseResult]) -> float | None:
 
 
 def median_latency(results: list[CaseResult]) -> float | None:
-    return median(result.completion.latency_ms for result in results) if results else None
+    measured = [result.completion.latency_ms for result in results if result.source is not Source.LOG]
+    return median(measured) if measured else None
 
 
 def relative_change(results: list[CaseResult], measure: Measure) -> float | None:

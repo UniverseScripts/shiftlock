@@ -4,6 +4,7 @@ from typing import Any, Literal, Self
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from shiftlock.domain import Role
 from shiftlock.errors import ConfigError
 from shiftlock.importers.openai_jsonl import UNREPLAYABLE
 
@@ -79,6 +80,9 @@ class Config(StrictModel):
     max_cost_usd: float | None = Field(default=None, gt=0)
     prices: Path | None = None
     fix: FixConfig | None = None
+
+    def target(self, role: Role) -> ModelTarget:
+        return self.baseline if role is Role.BASELINE else self.candidate
 
 
 TEMPLATE = """\

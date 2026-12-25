@@ -1,13 +1,13 @@
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
+from shiftlock.answers import is_shut_down
 from shiftlock.config import Config
-from shiftlock.domain import CaseResult, Completion, Outcome, Role, TestCase
+from shiftlock.domain import CaseResult, Completion, Outcome, Role, Source, TestCase
 from shiftlock.errors import ProviderError
-from shiftlock.estimate import worst_case_cost
-from shiftlock.fix import apply_fix
+from shiftlock.estimate import Call, worst_case_cost
 from shiftlock.pricing import PriceTable, cost_usd, find_price
 from shiftlock.providers.base import Provider
 
@@ -20,9 +20,10 @@ Sleep = Callable[[float], Awaitable[None]]
 
 @dataclass
 class RunOutcome:
-    results: list[CaseResult]
-    cost_cap_reached: bool
-    spent_usd: float | None  # at most this much; None if a model has no price
+    results: list[CaseResult] = field(default_factory=list)
+    cost_cap_reached: bool = False
+    spent_usd: float | None = None  # at most this much; None if a model has no price
+    shut_down: str | None = None  # the provider's words, if the old model is gone
 
 
 @dataclass
@@ -53,64 +54,74 @@ class Budget:
         self.committed += (reserved if actual is None else actual) - reserved
 
 
+def case_result(
+    call: Call, completion: Completion, config: Config, prices: PriceTable, source: Source | None = Source.ASKED
+) -> CaseResult:
+    target = config.target(call.role)
+    price = find_price(prices, target.provider, target.model)
+    return CaseResult(
+        case_id=call.case.id,
+        sample=call.sample,
+        role=call.role,
+        provider=target.provider,
+        model=target.model,
+        source=source,
+        completion=completion,
+        cost_usd=cost_usd(price, completion.input_tokens, completion.output_tokens),
+    )
+
+
 async def run_suite(
-    cases: list[TestCase],
+    calls: list[Call],
     config: Config,
     providers: dict[Role, Provider],
     prices: PriceTable,
     sleep: Sleep = asyncio.sleep,
     progress: Progress | None = None,
+    keep: Callable[[TestCase, CaseResult], None] | None = None,
 ) -> RunOutcome:
+    """Make the calls. `keep` gets every answer of the old model as soon as it is there."""
     progress = progress or Progress()
     semaphore = asyncio.Semaphore(config.concurrency)
     budget = Budget(config.max_cost_usd)
-    results: list[CaseResult] = []
+    outcome = RunOutcome()
 
-    async def run_one(case: TestCase, sample: int, role: Role) -> None:
-        target = config.baseline if role is Role.BASELINE else config.candidate
+    async def run_one(call: Call) -> None:
+        target, is_old = config.target(call.role), call.role is Role.BASELINE
         async with semaphore:
             if progress.stop:
                 progress.cut_short = True
                 return
-            reserved = worst_case_cost(case, target.provider, target.model, config, prices) or 0.0
+            if is_old and outcome.shut_down:
+                return
+            reserved = worst_case_cost(call, config, prices) or 0.0
             if not budget.reserve(reserved):
                 return
-            completion = await complete_with_retries(providers[role], case, target.model, config.max_tokens, sleep)
-            cost = cost_usd(
-                find_price(prices, target.provider, target.model),
-                completion.input_tokens,
-                completion.output_tokens,
+            completion = await complete_with_retries(
+                providers[call.role], call.case, target.model, config.max_tokens, sleep
             )
-            budget.settle(reserved, cost)
+            result = case_result(call, completion, config, prices)
+            budget.settle(reserved, result.cost_usd)
             progress.done += 1
-        results.append(
-            CaseResult(
-                case_id=case.id,
-                sample=sample,
-                role=role,
-                provider=target.provider,
-                model=target.model,
-                completion=completion,
-                cost_usd=cost,
-            )
-        )
-        logger.info("case %s sample %d %s: %s", case.id, sample, role.value, completion.outcome.value)
+        logger.info("case %s sample %d %s: %s", call.case.id, call.sample, call.role.value, completion.outcome.value)
+        if is_old and is_shut_down(result):
+            outcome.shut_down = completion.error
+            return
+        outcome.results.append(result)
+        if is_old and keep:
+            keep(call.case, result)
 
     try:
         async with asyncio.TaskGroup() as group:
-            for case in cases:
-                requests = {Role.BASELINE: case, Role.CANDIDATE: case}
-                if config.fix:
-                    requests[Role.CANDIDATE_WITH_FIX] = apply_fix(case, config.fix)
-                for sample in range(config.samples_per_case):
-                    for role, request in requests.items():
-                        group.create_task(run_one(request, sample, role))
+            for call in calls:
+                group.create_task(run_one(call))
     except ExceptionGroup as group_error:
         raise group_error.exceptions[0] from None
 
-    results.sort(key=lambda result: (result.case_id, result.sample, result.role.value))
-    priced = all(find_price(prices, target.provider, target.model) for target in (config.baseline, config.candidate))
-    return RunOutcome(results, budget.reached, budget.committed if priced else None)
+    outcome.cost_cap_reached = budget.reached
+    if all(worst_case_cost(call, config, prices) is not None for call in calls):
+        outcome.spent_usd = budget.committed
+    return outcome
 
 
 async def complete_with_retries(

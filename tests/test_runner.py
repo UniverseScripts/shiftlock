@@ -4,6 +4,8 @@ import pytest
 
 from shiftlock.domain import Completion, Outcome, Role, TestCase
 from shiftlock.errors import ProviderError
+from shiftlock.estimate import planned_calls
+from shiftlock.fix import apply_fix_to_suite
 from shiftlock.pricing import Price
 from shiftlock.runner import RunOutcome, run_suite
 from tests.conftest import FakeProvider, completion, make_config, schema_case
@@ -20,7 +22,9 @@ async def no_sleep(_: float) -> None:
 
 def run(provider: FakeProvider, cases: list[TestCase], **config_overrides: object) -> RunOutcome:
     config = make_config(**config_overrides)
-    return asyncio.run(run_suite(cases, config, {role: provider for role in Role}, PRICES, no_sleep))
+    fixed_cases = apply_fix_to_suite(cases, config.fix) if config.fix else []
+    calls = planned_calls(cases, fixed_cases, config.samples_per_case)
+    return asyncio.run(run_suite(calls, config, {role: provider for role in Role}, PRICES, no_sleep))
 
 
 def test_runs_every_case_sample_and_role() -> None:

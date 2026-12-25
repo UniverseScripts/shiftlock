@@ -53,6 +53,11 @@ def find_retirement(model: str) -> Retirement | None:
     return max(versions, key=lambda entry: entry.date or dt.date.min, default=None)
 
 
+def has_ended(model: str) -> bool:
+    retirement = find_retirement(model)
+    return bool(retirement and retirement.date and retirement.date <= dt.date.today())
+
+
 def model_ids(words: str | None) -> list[str]:
     """The IDs in a provider's own words, such as "gpt-5, or gpt-4.1 for simple tasks"."""
     first_words = [part.split()[0] for part in re.split(r",? or ", words or "") if part.strip()]
