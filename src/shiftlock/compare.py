@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from shiftlock.answers import fingerprint, load_answers, logged_answer, save_answer
-from shiftlock.checks import evaluate_all, unread_answers
+from shiftlock.checks import SCHEMA_READABLE, evaluate_all, unread_answers
 from shiftlock.config import Config
 from shiftlock.domain import CaseResult, CheckResult, Completion, Decision, Outcome, Role, Source, TestCase, Verdict
 from shiftlock.errors import ConfigError, RunStoppedError
@@ -13,11 +13,11 @@ from shiftlock.estimate import Call, Estimate, estimate_run, planned_calls
 from shiftlock.fix import apply_fix_to_suite, suggest_fix
 from shiftlock.pricing import PriceTable, find_price, load_prices
 from shiftlock.providers import create_provider, unsent_settings
-from shiftlock.report import new_run_id, write_run
+from shiftlock.report import new_run_id, write_answers, write_run
 from shiftlock.retirements import has_ended
 from shiftlock.runner import Progress, RunOutcome, case_result, run_suite
 from shiftlock.suite import load_suite, untested_settings
-from shiftlock.verdict import candidate_errors, cut_off_by_candidate, decide
+from shiftlock.verdict import candidate_errors, cut_off_by_candidate, decide, name_some
 
 NO_ANSWER = Completion(api="none", latency_ms=0, outcome=Outcome.MISSING)
 
@@ -122,6 +122,8 @@ def compare(plan: Plan, progress: Progress | None = None) -> Comparison:
         ]
     results.sort(key=lambda result: (result.case_id, result.sample, result.role.value))
     outcome = replace(outcome, results=results)
+    run_id = new_run_id()
+    write_answers(run_id, results)
 
     as_sent = [result for result in results if result.role is not Role.CANDIDATE_WITH_FIX]
     check_results, verdict = judge(cases, as_sent, config)
@@ -135,7 +137,7 @@ def compare(plan: Plan, progress: Progress | None = None) -> Comparison:
         verdict_with_fix.reasons += suggested(config, fixed_cases, with_fix_as_candidate(results))
     else:
         verdict.reasons += suggested(config, cases, as_sent)
-    directory = write_run(new_run_id(), config, outcome, check_results, verdict, checks_with_fix, verdict_with_fix)
+    directory = write_run(run_id, config, outcome, check_results, verdict, checks_with_fix, verdict_with_fix)
     return Comparison(directory.name, directory / "report.html", verdict.decision, outcome.cost_cap_reached)
 
 
@@ -159,6 +161,12 @@ def judge(cases: list[TestCase], results: list[CaseResult], config: Config) -> t
         verdict.reasons.append(
             f"not compared: the wording of {len(unread)} of {len(cases)} answer(s). "
             "Read them in the report, or add a rule for them"
+        )
+    if unreadable := {check.case_id: check.detail for check in check_results if check.check == SCHEMA_READABLE}:
+        names, example = name_some(sorted(unreadable)), next(iter(unreadable.values()))
+        verdict.reasons.append(
+            f"not tested: the JSON schema of {len(unreadable)} of {len(cases)} request(s) ({names}), because shiftlock "
+            f"can't read it: {example}"
         )
     verdict.reasons.extend(untested_settings(cases, {config.baseline.provider, config.candidate.provider}))
     return check_results, verdict

@@ -142,6 +142,31 @@ def test_shiftlocks_own_token_limit_is_no_advice_for_the_app(run: Run) -> None:
     assert "fix to try" in limited.output
 
 
+def test_a_schema_that_cannot_be_read_is_named_as_not_tested(run: Run) -> None:
+    parameters = {"type": "object", "properties": {"order_id": {"type": "string", "pattern": r"^\p{L}+$"}}}
+    odd = {"type": "function", "function": {"name": "lookup_order", "parameters": parameters}}
+    call = completion(tool_calls=[tool_call("lookup_order", order_id="A7")])
+    result = run([text("a", tools=[odd]), text("b", tools=[LOOKUP_TOOL])], call, call)
+    assert result.exit_code == ExitCode.GO, result.output
+    assert "not tested: the JSON schema of 1 of 2 request(s) (a), because shiftlock can't read it: " in result.output
+    assert "bad escape" in result.output and "regressed" not in result.output
+    new = completion(tool_calls=[tool_call("lookup_order", order_id="A8")])
+    changed = run([text("a", tools=[odd]), text("b", tools=[LOOKUP_TOOL])], call, {"a": new, "b": call})
+    assert changed.exit_code == ExitCode.CONDITIONAL, "the values are compared all the same"
+    called = run([text("c", tools=[odd]), text("d", tools=[LOOKUP_TOOL])], {"c": "Which order?", "d": call}, call)
+    assert "(c), because shiftlock can't read it" in called.output and "regressed" not in called.output
+
+
+def test_the_answers_are_on_disk_before_they_are_judged(run: Run, monkeypatch: pytest.MonkeyPatch) -> None:
+    def crash(*_: object) -> None:
+        raise RuntimeError("a mistake in shiftlock")
+
+    monkeypatch.setattr(compare, "judge", crash)
+    assert isinstance(run([text("a"), text("b")], LETTER, "Something new").exception, RuntimeError)
+    [raw] = Path(".shiftlock/runs").glob("*/raw.jsonl")
+    assert raw.read_text(encoding="utf-8").count("Something new") == 2 * 2
+
+
 def test_text_that_nobody_compared_is_named_and_shown(run: Run) -> None:
     result = run(
         [request("a"), text("b")],
