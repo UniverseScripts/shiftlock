@@ -1,3 +1,5 @@
+{% macro answer(completion) %}<td>{% if completion and completion.outcome.value == "missing" %}<span class="muted">No answer from the old model</span>{% endif %}<pre>{% if completion %}{{ completion.text or "" }}{% for call in completion.tool_calls %}
+{{ call.name }}({{ call.raw_arguments }}){% endfor %}{% endif %}</pre></td>{% endmacro -%}
 <!doctype html>
 <html lang="en">
 <head>
@@ -46,15 +48,27 @@
     <td>{{ failure.case_id }}{% if failure.sample %} #{{ failure.sample }}{% endif %}</td>
     <td>{{ failure.check }}<br><span class="muted">{{ "blocking" if failure.blocking else "advisory" }}</span></td>
     <td>{{ failure.detail }}</td>
-    <td>{% if failure.baseline and failure.baseline.outcome.value == "missing" %}<span class="muted">No answer from the old model</span>{% endif %}<pre>{{ failure.baseline.text if failure.baseline and failure.baseline.text else "" }}{% if failure.baseline %}{% for call in failure.baseline.tool_calls %}
-{{ call.name }}({{ call.raw_arguments }}){% endfor %}{% endif %}</pre></td>
-    <td><pre>{{ failure.candidate.text if failure.candidate and failure.candidate.text else "" }}{% if failure.candidate %}{% for call in failure.candidate.tool_calls %}
-{{ call.name }}({{ call.raw_arguments }}){% endfor %}{% endif %}</pre></td>
+    {{ answer(failure.baseline) }}
+    {{ answer(failure.candidate) }}
   </tr>
   {% endfor %}
 </table>
 {% else %}
 <p>None.</p>
+{% endif %}
+{% if section.unread %}
+<h3>Answers to read yourself</h3>
+<p>No check reads the wording of these answers. Compare them here, or add a rule under <code>checks:</code> in <code>shiftlock.yaml</code>.</p>
+<table>
+  <tr><th>Case</th><th>Baseline output</th><th>Candidate output</th></tr>
+  {% for pair in section.unread %}
+  <tr>
+    <td>{{ pair.case_id }}</td>
+    {{ answer(pair.baseline) }}
+    {{ answer(pair.candidate) }}
+  </tr>
+  {% endfor %}
+</table>
 {% endif %}
 {% endfor %}
 

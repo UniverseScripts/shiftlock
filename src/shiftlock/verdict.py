@@ -4,7 +4,7 @@ from collections import defaultdict
 from collections.abc import Callable
 from statistics import median
 
-from shiftlock.checks import UNSCORED_OUTCOMES
+from shiftlock.checks import SILENT_ON_CONTENT, UNSCORED_OUTCOMES, kind_of
 from shiftlock.config import Thresholds
 from shiftlock.domain import (
     REJECTED_REQUEST_CODES,
@@ -57,6 +57,8 @@ def decide(
             outcomes[(check.case_id, check.check, check.role)].append(check.passed)
             blocking[check.check] = check.blocking
 
+    compared = any(kind_of(check) not in SILENT_ON_CONTENT for check in check_results if check.case_id in usable)
+
     rejected = rejected_by_candidate(results_by_case)
     regressions = sorted(f"{case_id}: request_rejected" for case_id in rejected)
     advisory_regressions: list[str] = []
@@ -107,11 +109,15 @@ def decide(
         )
     if len(usable) < thresholds.min_cases:
         reasons.append(f"only {len(usable)} usable case(s); at least {thresholds.min_cases} are needed")
+    if usable and not compared:
+        reasons.append(
+            "nothing was compared: no request has a format, tools or a rule of yours, and no answer is a label"
+        )
     if error_rate > thresholds.max_error_rate:
         example = next(result.completion.error for result in results if result.completion.error)
         reasons.append(f"{error_rate:.0%} of calls failed (limit {thresholds.max_error_rate:.0%}), e.g. {example}")
     if advisory_regressions:
-        reasons.append(f"{len(advisory_regressions)} advisory check(s) regressed")
+        reasons.append(f"{len(advisory_regressions)} advisory check(s) regressed: {name_some(advisory_regressions)}")
     if cost_change is not None and cost_change > thresholds.max_cost_increase:
         reasons.append(f"cost up {cost_change:.0%} (limit {thresholds.max_cost_increase:.0%})")
     if latency_change is not None and latency_change > thresholds.max_latency_increase:
@@ -119,7 +125,7 @@ def decide(
 
     if regressions:
         decision = Decision.NO_GO
-    elif len(usable) < thresholds.min_cases or error_rate > thresholds.max_error_rate:
+    elif len(usable) < thresholds.min_cases or error_rate > thresholds.max_error_rate or not compared:
         decision = Decision.INCONCLUSIVE
     elif reasons:
         decision = Decision.CONDITIONAL

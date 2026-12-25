@@ -130,11 +130,22 @@ A request that you change counts as a new one. To ask the old model again for al
 
 | Check | When it runs | Effect |
 |---|---|---|
+| `answered` | Always, except for JSON answers: no refusal and no empty answer | Blocking |
 | `json_valid`, `schema_match` | The request had a JSON schema or JSON mode | Blocking |
 | `tool_calls_valid` | The request offered tools; arguments must match the tool's schema | Blocking |
 | `tool_call_match` | The case has an expected tool call | Blocking |
 | `same_tools_as_baseline` | The request offered tools, with no expected call | Advisory |
+| `same_label_as_baseline` | The old model answered with at most 3 words, such as "Positive" | Advisory |
 | `contains`, `not_contains`, `regex`, `max_latency_ms`, `max_cost_usd` | You add them in `shiftlock.yaml` | Advisory unless `blocking: true` |
+
+**Longer texts are not compared.** Whether a reply still sounds right is your call, so shiftlock doesn't guess. The
+verdict says how many answers this concerns, and the report shows the old and the new text side by side. If something
+must or must not be in them, add a rule:
+
+```yaml
+checks:
+  - {kind: not_contains, value: "As an AI", blocking: true}
+```
 
 ## Retest with a fix
 
@@ -164,7 +175,8 @@ the change. shiftlock doesn't edit your code.
    model is gone and left no answer, a failed blocking check counts on its own.
 2. **inconclusive:**
    - fewer than `min_cases` usable cases (default 20);
-   - or more than `max_error_rate` of calls failed (default 10%).
+   - or more than `max_error_rate` of calls failed (default 10%);
+   - or nothing was compared, because no request has a format, tools or a rule and no answer is a label.
    - Truncated and errored outputs don't count as usable.
 3. **conditional:** an advisory check regressed, cost or median latency rose by more than 20%, or a
    request has no answer from the old model.
