@@ -12,6 +12,8 @@ class Provider(Protocol):
 
     async def complete(self, case: TestCase, model: str, max_tokens: int) -> Completion: ...
 
+    async def close(self) -> None: ...
+
 
 def provider_error(message: str, status_code: int | None, retry_after_header: str | None) -> ProviderError:
     retry_after = None

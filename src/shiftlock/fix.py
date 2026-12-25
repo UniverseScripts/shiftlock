@@ -10,51 +10,103 @@ from shiftlock.config import FixConfig
 from shiftlock.domain import TestCase
 from shiftlock.errors import ConfigError
 
+GPT_6_GUIDE = "https://developers.openai.com/api/docs/guides/latest-model/gpt-6-astra"
+REASONING_GUIDE = "https://developers.openai.com/api/docs/guides/reasoning"
+RESPONSES_GUIDE = "https://developers.openai.com/api/docs/guides/migrate-to-responses"
+CHAT_REFERENCE = "https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create"
+CLAUDE_NOTES = "https://platform.claude.com/docs/en/release-notes/overview"
+
 
 @dataclass(frozen=True)
-class KnownRejection:
-    model_prefix: str
+class KnownRefusal:
+    """A setting that these models refuse, and the change that helps. `fix` is None if no setting does."""
+
+    models: tuple[str, ...]
+    setting: str
     error: str
-    fix: FixConfig
-    source: str
-    setting: str | None = None
-    """Refused in every request that has it, even when the API reports another problem first."""
+    fix: FixConfig | None
+    source: str | None = None
+    """The provider's page on this change. None if we only saw it in our own test."""
 
 
 @dataclass(frozen=True)
 class Suggestion:
-    fix: FixConfig
+    fix: FixConfig | None
+    """The whole fix, including what the user planned already. None if there is nothing to add to it."""
     sources: list[str]
-    completes_a_fix: bool = False
+    undocumented: list[str]
+    dead_ends: list[str]
+    completes_a_fix: bool
 
-    def __str__(self) -> str:
+    @property
+    def lines(self) -> list[str]:
+        if not self.fix:
+            return self.dead_ends
         change = {name: value for name, value in self.fix.model_dump().items() if value}
         line = yaml.safe_dump({"fix": change}, default_flow_style=True, width=1000).strip()[1:-1]
         action = f"change it to `{line}` in" if self.completes_a_fix else f"add `{line}` to"
-        return f"documented fix to try: {action} shiftlock.yaml and run again ({', '.join(self.sources)})"
+        kind, notes = "documented fix to try", list(self.sources)
+        if self.undocumented:
+            kind = "fix to try"
+            notes.append(f"not documented, seen in our own test: {', '.join(self.undocumented)}")
+        return [f"{kind}: {action} shiftlock.yaml and run again ({', '.join(notes)})", *self.dead_ends]
 
 
-# Only rejections reproduced against the real API, each with the provider page that documents the change.
-KNOWN_REJECTIONS = (
-    KnownRejection(
-        model_prefix="gpt-6-luna",
-        # One change clears both: with reasoning off, the model also accepted temperature (reproduced 2026-12-23).
-        error=r"function tools conflict with the default 'reasoning_effort'|'temperature' does not support",
-        fix=FixConfig(set={"reasoning_effort": "none"}),
-        source="https://help.openai.com/en/articles/20001600-migrating-from-gpt-4x-to-gpt-6-luna",
+def remove(*settings: str) -> FixConfig:
+    return FixConfig(remove=list(settings))
+
+
+# Every setting below was tried on every model below, on the real API (2026-12-25).
+CAN_STOP_REASONING = ("gpt-5.6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-6-luna", "gpt-6-sol", "gpt-6.1-terra")
+ALWAYS_REASON = ("gpt-6-astra", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra")
+DONT_REASON_BY_DEFAULT = ("gpt-5.4-mini", "gpt-5.4-nano")
+NEWER_OPENAI_MODELS = CAN_STOP_REASONING + ALWAYS_REASON + DONT_REASON_BY_DEFAULT
+
+STOP_REASONING = FixConfig(set={"reasoning_effort": "none"})
+TOOLS_ERROR = "function tools conflict with the (default|requested) 'reasoning_effort'"
+SAMPLING_ERRORS = {
+    "temperature": "'temperature' does not support",
+    "top_p": 'omit the listed fields.*"top_p"',
+    "logprobs": 'omit the listed fields.*"logprobs"',
+    "presence_penalty": 'omit the listed fields.*"presence_penalty"',
+    "frequency_penalty": 'omit the listed fields.*"frequency_penalty"',
+}
+HARMLESS = {"temperature": 1, "top_p": 1, "logprobs": False, "presence_penalty": 0, "frequency_penalty": 0}
+
+KNOWN_REFUSALS = (
+    KnownRefusal(
+        NEWER_OPENAI_MODELS, "max_tokens", "'max_tokens' is not supported", remove("max_tokens"), CHAT_REFERENCE
     ),
-    KnownRejection(
-        model_prefix="gpt-6-luna",
-        error=r"'max_tokens' is not supported",  # reproduced 2026-12-25
-        fix=FixConfig(remove=["max_tokens"]),
-        source="https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create",
-        setting="max_tokens",
+    KnownRefusal(NEWER_OPENAI_MODELS, "stop", "'stop' is not supported", remove("stop"), CHAT_REFERENCE),
+    KnownRefusal(NEWER_OPENAI_MODELS, "logit_bias", "'logit_bias' is not supported", remove("logit_bias")),
+    KnownRefusal(CAN_STOP_REASONING, "tools", TOOLS_ERROR, STOP_REASONING, RESPONSES_GUIDE),
+    *(KnownRefusal(CAN_STOP_REASONING, name, SAMPLING_ERRORS[name], STOP_REASONING, GPT_6_GUIDE) for name in HARMLESS),
+    # With reasoning off, gpt-6-luna answers a penalty with a server error. The five others accept it.
+    *(
+        KnownRefusal(("gpt-6-luna",), name, f"{SAMPLING_ERRORS[name]}|^HTTP 500", remove(name))
+        for name in ("presence_penalty", "frequency_penalty")
     ),
-    KnownRejection(
-        model_prefix="claude-",
-        error=r"`temperature` is deprecated for this model",
-        fix=FixConfig(remove=["temperature"]),
-        source="https://platform.claude.com/docs/en/release-notes/overview",
+    KnownRefusal(ALWAYS_REASON, "tools", TOOLS_ERROR, None, GPT_6_GUIDE),
+    KnownRefusal(
+        ALWAYS_REASON,
+        "reasoning_effort",
+        "'reasoning_effort' does not support 'none'",
+        remove("reasoning_effort"),
+        REASONING_GUIDE,
+    ),
+    *(
+        KnownRefusal(
+            ALWAYS_REASON,
+            name,
+            SAMPLING_ERRORS[name],
+            remove(name, "top_logprobs") if name == "logprobs" else remove(name),
+            GPT_6_GUIDE,
+        )
+        for name in HARMLESS
+    ),
+    *(
+        KnownRefusal(("claude-",), name, f"`{name}` is deprecated for this model", remove(name), CLAUDE_NOTES)
+        for name in ("temperature", "top_p")
     ),
 )
 
@@ -62,26 +114,53 @@ KNOWN_REJECTIONS = (
 def suggest_fix(
     model: str, errors: list[str], cases: list[TestCase], planned: FixConfig | None = None
 ) -> Suggestion | None:
-    """One change for all known rejections, on top of the user's planned fix."""
-    known = [rejection for rejection in KNOWN_REJECTIONS if model.startswith(rejection.model_prefix)]
-    seen = [item for item in known if any(re.search(item.error, error, re.IGNORECASE) for error in errors)]
-    if not seen:
+    """One change for all that the new model refuses in these requests, on top of the user's planned fix.
+
+    An API reports one problem per request, so one known error is enough to look up all the others.
+    """
+    refused = [
+        known
+        for known in KNOWN_REFUSALS
+        if model.startswith(known.models) and any(sends(case, known.setting) for case in cases)
+    ]
+    if not any(re.search(known.error, error, re.IGNORECASE) for known in refused for error in errors):
         return None
-    hidden = [item for item in known if item not in seen and any(sends(case, item.setting) for case in cases)]
-    fixes = [planned or FixConfig.model_construct(set={}, remove=[]), *(item.fix for item in seen + hidden)]
-    remove = list(dict.fromkeys(name for fix in fixes for name in fix.remove))
-    change = {name: value for fix in fixes for name, value in fix.set.items() if name not in remove}
+    start = planned or FixConfig.model_construct(set={}, remove=[])
+    missing = [
+        (known, known.fix)
+        for known in refused
+        if known.fix and not (known.fix.set.items() <= start.set.items() and {*known.fix.remove} <= {*start.remove})
+    ]
+    dead_ends = [
+        f"no setting makes {model} accept {known.setting.replace('tools', 'function tools')} here: OpenAI offers them "
+        f"for this model only in its Responses API, which shiftlock can't test yet ({known.source})"
+        for known in refused
+        if not known.fix
+    ]
+    if not missing and not dead_ends:
+        return None
+    fixes = [start, *(fix for _, fix in missing)]
+    removed = list(dict.fromkeys(name for fix in fixes for name in fix.remove))
+    change = {name: value for fix in fixes for name, value in fix.set.items() if name not in removed}
     return Suggestion(
-        FixConfig(set=change, remove=remove),
-        [item.source for item in seen + hidden],
+        fix=FixConfig(set=change, remove=removed) if missing else None,
+        sources=list(dict.fromkeys(known.source for known, _ in missing if known.source)),
+        undocumented=list(dict.fromkeys(known.setting for known, _ in missing if not known.source)),
+        dead_ends=dead_ends,
         completes_a_fix=planned is not None,
     )
 
 
-def sends(case: TestCase, setting: str | None) -> bool:
+def sends(case: TestCase, setting: str) -> bool:
+    """Whether the request has this setting with a value that matters."""
     if setting == "max_tokens":
         return case.max_tokens is not None and case.max_tokens_field == "max_tokens"
-    return setting in case.settings
+    if setting == "tools":
+        return bool(case.tools)
+    if setting == "reasoning_effort":
+        return case.settings.get(setting) == "none"
+    value = case.temperature if setting == "temperature" else case.settings.get(setting)
+    return value is not None and value != HARMLESS.get(setting)
 
 
 def apply_fix(case: TestCase, fix: FixConfig) -> TestCase:

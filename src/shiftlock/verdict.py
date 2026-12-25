@@ -198,11 +198,5 @@ def pass_rate(check_results: list[CheckResult], usable: set[str], role: Role) ->
     return sum(relevant) / len(relevant) if relevant else None
 
 
-def rejection_errors(results: list[CaseResult]) -> list[str]:
-    return [
-        result.completion.error
-        for result in results
-        if result.role is Role.CANDIDATE
-        and result.completion.status_code in REJECTED_REQUEST_CODES
-        and result.completion.error
-    ]
+def candidate_errors(results: list[CaseResult]) -> list[str]:
+    return [result.completion.error for result in results if result.role is Role.CANDIDATE and result.completion.error]
