@@ -132,7 +132,8 @@ def decide(
         reasons.append(f"only {len(usable)} usable case(s); at least {thresholds.min_cases} are needed")
     if usable and not compared:
         reasons.append(
-            "nothing was compared: no request has a format, tools or a rule of yours, and no answer is JSON or a label"
+            "nothing was compared: no request has a format, tools or a rule on what its answer must hold, "
+            "and no answer is JSON or a label"
         )
     if error_rate > thresholds.max_error_rate:
         lost_call = next(one for one in results if one.role is worst and is_passing_error(one.completion))

@@ -11,9 +11,9 @@ from shiftlock.domain import CaseResult, CheckResult, Completion, Outcome, Role,
 from shiftlock.values import CODE_FENCE, compare_values, content_of, is_prose, shown
 
 WHOLE_ANSWERS = {Outcome.COMPLETE, Outcome.REFUSED}
-SILENT_ON_CONTENT = {"answered", "max_latency_ms", "max_cost_usd"}
+SILENT_ON_CONTENT = {"answered", "not_contains", "max_latency_ms", "max_cost_usd"}
 SCHEMA_READABLE = "schema_readable"
-RULES_ON_TEXT = {"contains", "not_contains", "regex"}
+RULES_ON_TEXT = {"contains", "regex"}
 READS_THE_TEXT = {"json_valid", "same_label_as_baseline"} | RULES_ON_TEXT
 MAX_LABEL_LENGTH = 40
 MAX_NAMED_CHANGES = 5
@@ -52,6 +52,36 @@ def whole_answers(results: list[CaseResult], role: Role) -> dict[str, list[Compl
     return answers
 
 
+def wants_json(case: TestCase) -> bool:
+    return case.output_schema is not None or (case.response_format or {}).get("type") == "json_object"
+
+
+def accept_usual_cut_offs(cases: list[TestCase], results: list[CaseResult]) -> list[CaseResult]:
+    """An app with a small token limit, such as 1 for "yes" or "no", lives with answers that are cut off.
+
+    If that happened to every answer of the old model to a request, and all had text, the new model's text counts too.
+    """
+
+    def is_text(answer: Completion) -> bool:
+        return answer.outcome is Outcome.TRUNCATED and bool((answer.text or "").strip()) and not answer.tool_calls
+
+    old: dict[str, list[bool]] = defaultdict(list)
+    for result in results:
+        if result.role is Role.BASELINE:
+            old[result.case_id].append(is_text(result.completion))
+    usual = {
+        case.id
+        for case in cases
+        if case.max_tokens is not None and not wants_json(case) and all(old[case.id] or [False])
+    }
+    return [
+        result.model_copy(update={"completion": result.completion.model_copy(update={"outcome": Outcome.COMPLETE})})
+        if result.case_id in usual and is_text(result.completion)
+        else result
+        for result in results
+    ]
+
+
 def hit_our_limit(case: TestCase, answer: Completion) -> bool:
     """The app sends no token limit, so only shiftlock cut this answer off. It says nothing about a model."""
     return case.max_tokens is None and answer.outcome is Outcome.TRUNCATED
@@ -63,12 +93,12 @@ def evaluate(
     """Every check that fits this answer. `old_answers` are all whole answers of the old model to the same request."""
     completion = result.completion
     outcomes: list[Check] = []
-    wants_json = case.output_schema is not None or (case.response_format or {}).get("type") == "json_object"
     if completion.outcome is Outcome.TRUNCATED:
-        return [("json_valid" if wants_json else "answered", True, False, "the answer was cut off at the token limit")]
+        name = "json_valid" if wants_json(case) else "answered"
+        return [(name, True, False, "the answer was cut off at the token limit")]
     old_contents = [content for answer in old_answers if (content := content_of(answer))]
     content = content_of(completion)
-    if wants_json and not completion.tool_calls:
+    if wants_json(case) and not completion.tool_calls:
         parsed, error = parse_json(completion.text)
         outcomes.append(("json_valid", True, error is None, error or ""))
         content = content if error else ("json", parsed)
@@ -101,7 +131,8 @@ def evaluate(
         if comparable:
             outcomes.append(("same_values_as_baseline", False, *same_values(content[1], comparable)))
     for check in checks:
-        outcomes.append((check_name(check), check.blocking, *configured_check(check, result)))
+        if check.kind != "max_cost_usd" or result.cost_usd is not None:
+            outcomes.append((check_name(check), check.blocking, *configured_check(check, result)))
     return outcomes
 
 
@@ -231,7 +262,6 @@ def configured_check(check: CheckConfig, result: CaseResult) -> tuple[bool, str]
             passed = result.completion.latency_ms <= float(check.value)
             return passed, f"{result.completion.latency_ms} ms"
         case "max_cost_usd":
-            if result.cost_usd is None:
-                return True, "cost unknown"
-            return result.cost_usd <= float(check.value), f"${result.cost_usd:.6f}"
+            cost = result.cost_usd or 0.0
+            return cost <= float(check.value), f"${cost:.6f}"
     raise AssertionError(f"unhandled check kind {check.kind}")

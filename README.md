@@ -272,14 +272,19 @@ Completions requests on 25 December 2026, one short request per setting and mode
 2. **inconclusive:**
    - fewer than `min_cases` usable cases (default 20). A case is usable if both models answered it;
    - or more than `max_error_rate` of the calls to one of the two models failed (default 10%);
-   - or nothing was compared, because no request has a format, tools or a rule and no answer is JSON or a label.
+   - or nothing was compared: no request has a format, tools, or a `contains` or `regex` rule, and no answer is JSON or a
+     label. A `not_contains` rule alone isn't enough, because nearly any text passes it.
 3. **conditional:** none of these, but something for you to look at:
    - a value, a label or a tool call is new, or another advisory check fails more often;
    - cost or median latency rose by more than 20%;
    - a request has no answer from one of the two models, for example because every try ended in a server error;
    - a request sets no token limit, and its answer hit the one that shiftlock uses (`max_tokens` in `shiftlock.yaml`).
-4. **go:** none of the above. Every request was compared, except those that the old model rejected or cut off
-   too: there is nothing to lose, so they are only listed. Longer texts are for you to read, and the verdict counts them.
+4. **go:** none of the above. Every request was compared, except those that never worked: the old model rejected them,
+   or always hit your token limit before it had said anything useful. They are only listed. Longer texts are for you to
+   read, and the verdict counts them.
+
+**A small token limit on purpose,** such as `max_tokens: 1` for "yes" or "no", cuts off every answer. If the old model's
+answers were always cut off and had text, shiftlock compares them as they are. JSON that is cut off counts as broken.
 
 Exit codes:
 - `0` go

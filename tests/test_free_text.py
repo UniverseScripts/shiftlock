@@ -9,7 +9,8 @@ import pytest
 from typer.testing import Result
 
 from shiftlock import compare
-from shiftlock.domain import Completion, Outcome, TestCase
+from shiftlock.checks import accept_usual_cut_offs
+from shiftlock.domain import CaseResult, Completion, Outcome, Role, TestCase, ToolCall
 from shiftlock.errors import ExitCode
 from shiftlock.suite import save_suite
 from tests.conftest import LOOKUP_TOOL, FakeProvider, completion, tool_call
@@ -165,6 +166,98 @@ def test_the_answers_are_on_disk_before_they_are_judged(run: Run, monkeypatch: p
     assert isinstance(run([text("a"), text("b")], LETTER, "Something new").exception, RuntimeError)
     [raw] = Path(".shiftlock/runs").glob("*/raw.jsonl")
     assert raw.read_text(encoding="utf-8").count("Something new") == 2 * 2
+
+
+def cut(text: str) -> Completion:
+    return completion(text, outcome=Outcome.TRUNCATED)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "expected", "reason"),
+    [
+        ("Yes", "", ExitCode.NO_GO, "a failed 2 of 2 tries (answered)"),
+        ("Yes", "No", ExitCode.CONDITIONAL, "2 of 2 request(s) got another value, label or tool call: a, b."),
+        ("Yes", "Yes", ExitCode.GO, "no regressions"),
+        (LETTER[:20], "Hello Ana, your mon", ExitCode.INCONCLUSIVE, "the wording of 2 of 2 answer(s)"),
+    ],
+)
+def test_an_app_that_lives_with_cut_off_answers(run: Run, old: str, new: str, expected: int, reason: str) -> None:
+    """With `max_tokens: 1` every answer is cut off, and "Yes" is still all that the app needs."""
+    result = run([text("a", max_tokens=1), text("b", max_tokens=1)], cut(old), cut(new))
+    assert result.exit_code == expected, result.output
+    assert reason in result.output and "cut off (" not in result.output
+    assert ("fix to try" in result.output) is (not new), "a higher limit may give the new model room to answer"
+
+
+def test_cut_off_json_was_never_of_use(run: Run) -> None:
+    half = cut('{"intent": "ref')
+    result = run([request("a", max_tokens=5), text("b"), text("c")], {"a": half, "b": "Yes", "c": "No"}, "Yes")
+    assert "not compared: 1 of 3 request(s) that the old model rejected or cut off (a)" in result.output
+
+
+def test_a_limit_that_cut_off_only_some_old_answers(run: Run) -> None:
+    case = text("a", max_tokens=5)
+    result = run(
+        [case, text("b")], {"a": [cut("Dear"), completion(LETTER)], "b": "Yes"}, {"a": cut("Dear"), "b": "Yes"}
+    )
+    assert result.exit_code == ExitCode.NO_GO, "the old model could finish its answer, and the new one can't"
+
+
+def test_a_tool_call_that_was_cut_off_was_never_of_use(run: Run) -> None:
+    half = cut("Let me check.").model_copy(
+        update={"tool_calls": [ToolCall(name="lookup_order", arguments=None, raw_arguments='{"or')]}
+    )
+    case = text("a", max_tokens=5, tools=[LOOKUP_TOOL])
+    result = run([case, text("b")], {"a": half, "b": "Yes"}, {"a": half, "b": "Yes"})
+    assert "not compared: 1 of 2 request(s) that the old model rejected or cut off (a)" in result.output
+
+
+def test_answers_that_only_shiftlock_cut_off_are_never_compared(run: Run) -> None:
+    result = run([text("a", max_tokens=None), text("b")], {"a": cut("Yes"), "b": "Yes"}, {"a": cut("No"), "b": "Yes"})
+    assert "1 of 2 request(s) set no token limit and hit the one that shiftlock uses (a)" in result.output
+    assert "another value" not in result.output
+
+
+def test_without_an_old_answer_a_cut_off_answer_stays_cut_off() -> None:
+    case = text("a", max_tokens=5)
+    new = CaseResult(
+        case_id="a", sample=0, role=Role.CANDIDATE, provider="openai", model="m", completion=cut("Yes"), cost_usd=None
+    )
+    assert accept_usual_cut_offs([case], [new]) == [new]
+
+
+@pytest.mark.parametrize("kind", ["contains", "regex"])
+def test_a_rule_on_what_an_answer_must_hold_is_a_comparison(run: Run, kind: str) -> None:
+    rule = f"checks: [{{kind: {kind}, value: refund}}]\n"
+    result = run([text("a"), text("b")], LETTER, "You will get a refund, dear Ana.", rule)
+    assert result.exit_code == ExitCode.GO, result.output
+    assert "not compared" not in result.output
+
+
+def test_a_forbidden_word_is_no_comparison(run: Run) -> None:
+    rule = 'checks: [{kind: not_contains, value: "As an AI", blocking: true}]\n'
+    result = run([text("a"), text("b")], LETTER, "lorem ipsum dolor sit amet", rule)
+    assert result.exit_code == ExitCode.INCONCLUSIVE, result.output
+    assert (
+        "nothing was compared: no request has a format, tools or a rule on what its answer must hold" in result.output
+    )
+    assert "not compared: the wording of 2 of 2 answer(s)" in result.output and LETTER in html.unescape(report())
+    assert run([text("a"), text("b")], LETTER, "As an AI, I can't.", rule).exit_code == ExitCode.NO_GO
+
+
+def test_a_cost_rule_without_a_known_cost_is_named(run: Run) -> None:
+    rule = "checks: [{kind: max_cost_usd, value: 0.01, blocking: true}]\n"
+    uncounted = completion("Yes").model_copy(update={"input_tokens": None, "output_tokens": None})
+    result = run([text("a"), text("b")], "Yes", uncounted, rule)
+    assert result.exit_code == ExitCode.GO, result.output
+    note = "not tested: your rule max_cost_usd:0.01 for 4 of 4 answers, because their cost is unknown"
+    assert note in result.output and "unknown (no price or no token counts)" in report()
+    assert "not tested" not in run([text("a"), text("b")], "Yes", "Yes", rule).output
+    failed = Completion(api="fake", latency_ms=1, outcome=Outcome.ERROR, error="HTTP 500", status_code=500)
+    tries = {"a": ["Yes", failed], "b": "Yes"}
+    assert "not tested" not in run([text("a"), text("b")], "Yes", tries, rule).output, "a failed call costs nothing"
+    other = "checks: [{kind: max_latency_ms, value: 9000}]\n"
+    assert "not tested" not in run([text("a"), text("b")], "Yes", uncounted, other).output
 
 
 def test_text_that_nobody_compared_is_named_and_shown(run: Run) -> None:
