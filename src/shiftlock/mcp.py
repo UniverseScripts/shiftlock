@@ -8,6 +8,7 @@ import contextlib
 import io
 import json
 import logging
+import re
 import sys
 import time
 from collections.abc import Callable
@@ -37,11 +38,15 @@ SECONDS_TO_FINISH = 2.0
 
 logger = logging.getLogger(__name__)
 Message = dict[str, Any]
+RequestId = str | int | float
 
 
 @dataclass(frozen=True)
 class Tool:
-    """`run` gets the arguments by name and returns the text that the assistant reads."""
+    """`run` gets the arguments by name and returns the text that the assistant reads.
+
+    `on_cancel` runs when the user interrupts the assistant during a call of this tool.
+    """
 
     name: str
     title: str
@@ -51,6 +56,7 @@ class Tool:
     required: tuple[str, ...] = ()
     read_only: bool = True
     open_world: bool = False
+    on_cancel: Callable[[], object] | None = None
 
     @property
     def schema(self) -> Message:
@@ -72,10 +78,12 @@ class Tool:
 
 
 class Server:
-    def __init__(self, tools: list[Tool], instructions: str):
+    def __init__(self, tools: list[Tool], instructions: str, on_close: Callable[[], object] | None = None):
         self.tools = {tool.name: tool for tool in tools}
         self.instructions = instructions
-        self.cancelled: set[Any] = set()
+        self.on_close = on_close
+        self.under_way: dict[RequestId, Tool] = {}
+        self.cancelled: set[RequestId] = set()
         self._writing = Lock()
 
     def serve(self, source: TextIO, target: TextIO) -> None:
@@ -85,30 +93,35 @@ class Server:
             if not line.strip():
                 continue
             try:
-                message = json.loads(line)
-            except ValueError:
+                message = json.loads(line, parse_constant=refuse)
+            except (ValueError, RecursionError):
                 self._send(target, failure(None, PARSE_ERROR, "This line is not valid JSON."))
                 continue
-            if isinstance(message, dict) and message.get("method") == "tools/call":
+            if is_request(message) and message["method"] == "tools/call" and "id" in message:
+                if tool := self._tool(message):
+                    self.under_way[message["id"]] = tool
                 calls.append(Thread(target=self._answer_call, args=(message, target), daemon=True))
                 calls[-1].start()
             elif reply := self.answer(message):
                 self._send(target, reply)
+        if self.on_close:
+            self.on_close()
         deadline = time.monotonic() + SECONDS_TO_FINISH
         for call in calls:
             call.join(max(0.0, deadline - time.monotonic()))
 
     def answer(self, message: Any) -> Message | None:
-        if not isinstance(message, dict) or not isinstance(message.get("method"), str):
+        if not is_request(message):
             return failure(None, INVALID_REQUEST, "Expected one JSON-RPC request.")
         method, params = message["method"], message.get("params")
         params = params if isinstance(params, dict) else {}
         if "id" not in message:
             if method == "notifications/cancelled":
-                self.cancelled.add(params.get("requestId"))
+                self._cancel(params.get("requestId"), str(params.get("reason") or ""))
             return None
         request_id = message["id"]
-        version = (params.get("_meta") or {}).get(VERSION_KEY, MODERN_VERSION)
+        meta = params.get("_meta")
+        version = meta.get(VERSION_KEY, MODERN_VERSION) if isinstance(meta, dict) else MODERN_VERSION
         if version != MODERN_VERSION:
             supported = {"supported": [MODERN_VERSION], "requested": version}
             return failure(request_id, UNSUPPORTED_VERSION, "Unsupported protocol version.", supported)
@@ -135,11 +148,24 @@ class Server:
         if method == "tools/list":
             return success(request_id, tools=[tool.listing() for tool in self.tools.values()], **CACHE)
         if method == "tools/call":
-            return self._call(request_id, params)
+            return self._call(request_id, params, self._tool(message))
         return failure(request_id, METHOD_NOT_FOUND, f"Unknown method: {method}")
 
-    def _call(self, request_id: Any, params: Message) -> Message:
-        tool = self.tools.get(params.get("name", ""))
+    def _tool(self, message: Message) -> Tool | None:
+        params = message.get("params")
+        name = params.get("name") if isinstance(params, dict) else None
+        return self.tools.get(name) if isinstance(name, str) else None
+
+    def _cancel(self, request_id: Any, reason: str) -> None:
+        """A client also cancels a call when it gave up waiting. Only a user who interrupts wants the work to end."""
+        if not is_request_id(request_id):
+            return
+        self.cancelled.add(request_id)
+        tool = self.under_way.get(request_id)
+        if tool and tool.on_cancel and not re.search(r"time[d ]*[- ]?out", reason, re.IGNORECASE):
+            tool.on_cancel()
+
+    def _call(self, request_id: RequestId, params: Message, tool: Tool | None) -> Message:
         if tool is None:
             return failure(request_id, INVALID_PARAMS, f"Unknown tool: {params.get('name')}")
         arguments = params.get("arguments") or {}
@@ -158,7 +184,8 @@ class Server:
 
     def _answer_call(self, message: Message, target: TextIO) -> None:
         reply = self.answer(message)
-        if reply and message.get("id") not in self.cancelled:
+        self.under_way.pop(message["id"], None)
+        if reply and message["id"] not in self.cancelled:
             self._send(target, reply)
 
     def _send(self, target: TextIO, message: Message) -> None:
@@ -168,11 +195,26 @@ class Server:
             target.flush()
 
 
-def success(request_id: Any, **result: Any) -> Message:
+def refuse(constant: str) -> None:
+    raise ValueError(f"{constant} is not JSON")
+
+
+def is_request_id(value: Any) -> bool:
+    return isinstance(value, RequestId) and not isinstance(value, bool)
+
+
+def is_request(message: Any) -> bool:
+    """A request, or a notification: that is one without an ID."""
+    if not isinstance(message, dict) or not isinstance(message.get("method"), str):
+        return False
+    return "id" not in message or is_request_id(message["id"])
+
+
+def success(request_id: RequestId, **result: Any) -> Message:
     return {"jsonrpc": "2.0", "id": request_id, "result": {"resultType": "complete"} | result}
 
 
-def failure(request_id: Any, code: int, message: str, data: Message | None = None) -> Message:
+def failure(request_id: RequestId | None, code: int, message: str, data: Message | None = None) -> Message:
     error: Message = {"code": code, "message": message} | ({"data": data} if data else {})
     return {"jsonrpc": "2.0", "id": request_id, "error": error}
 

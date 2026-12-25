@@ -83,6 +83,12 @@ def test_tools_are_listed_with_honest_hints() -> None:
     assert reply["result"]["resultType"] == "complete" and "ttlMs" in reply["result"]
 
 
+@pytest.mark.parametrize("request_id", [0, "a", 1.0])
+def test_every_kind_of_request_id_gets_its_answer(request_id: Any) -> None:
+    [reply] = talk(server(), call("echo", request_id))
+    assert reply["id"] == request_id and "result" in reply
+
+
 def test_a_call_returns_text() -> None:
     [reply] = talk(server(), call("echo", count=3))
     assert reply["result"]["content"] == [{"type": "text", "text": "üüü"}]
@@ -129,11 +135,31 @@ def test_a_failing_tool_answers_with_its_error_and_hides_secrets(caplog: pytest.
         ({"id": 1}, -32600),
         (request("resources/list"), -32601),
         (call("nope"), -32602),
+        ('{"jsonrpc": "2.0", "id": 1, "method": "ping", "params": {"count": NaN}}', -32700),
+        (request("tools/call", {"name": ["echo"]}), -32602),
+        ({"id": [1], "method": "ping"}, -32600),
+        ({"id": {"a": 1}, "method": "tools/call", "params": {"name": "echo"}}, -32600),
     ],
 )
 def test_protocol_errors(message: Any, code: int) -> None:
     [reply] = talk(server(), message)
     assert reply["error"]["code"] == code
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        {"method": "notifications/cancelled", "params": {"requestId": [1]}},
+        {"method": "notifications/cancelled", "params": "x"},
+        {"id": 7, "method": "ping", "params": {"_meta": "x"}},
+        {"id": 7, "method": "tools/call", "params": {"name": "echo", "arguments": [1]}},
+        {"id": 7, "method": "initialize", "params": {"protocolVersion": ["x"]}},
+        pytest.param("[" * 100_000, id="nested too deeply"),
+    ],
+)
+def test_no_message_ends_the_server(message: Any) -> None:
+    replies = talk(server(), message, call("echo", 9))
+    assert [reply["result"]["content"][0]["text"] for reply in replies if reply["id"] == 9] == ["ü"]
 
 
 def test_a_slow_tool_does_not_hold_up_the_others() -> None:

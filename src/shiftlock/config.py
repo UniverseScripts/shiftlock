@@ -19,7 +19,7 @@ TOKEN_LIMITS = {"max_tokens", "max_completion_tokens"}
 
 
 class StrictModel(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
 
 class ModelTarget(StrictModel):

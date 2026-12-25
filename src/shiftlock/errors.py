@@ -26,10 +26,6 @@ class SuiteImportError(ShiftlockError):
     exit_code = ExitCode.IMPORT_ERROR
 
 
-class RunStoppedError(ShiftlockError):
-    """The user stopped the run, so there is no verdict."""
-
-
 class MissingKeyError(ShiftlockError):
     exit_code = ExitCode.AUTH_ERROR
 

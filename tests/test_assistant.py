@@ -1,7 +1,9 @@
+import io
 import json
+import time
 from collections.abc import Iterator
 from pathlib import Path
-from threading import Event
+from threading import Event, Timer
 
 import pytest
 
@@ -9,6 +11,7 @@ from shiftlock import assistant, compare
 from shiftlock.assistant import Assistant
 from shiftlock.domain import Completion, TestCase
 from shiftlock.errors import ConfigError, MissingKeyError, ProviderError
+from shiftlock.mcp import Server
 from shiftlock.providers import create_provider
 from tests.conftest import FakeProvider, completion
 
@@ -142,10 +145,86 @@ def test_a_stopped_check_sends_nothing_more(helper: Assistant, monkeypatch: pyte
     released.set()
     monkeypatch.setattr(assistant, "WAIT_SECONDS", 10)
     text = helper.get_check()
-    assert "1 of 6 calls" in text and "no verdict" in text and "at most $0.0004" in text
+    assert "you stopped it after 1 of 6 calls" in text and "at most $0.0004" in text
+    assert "Verdict: INCONCLUSIVE" in text
     assert len(provider.calls) == 1
     assert "no check is running" in helper.stop_check().lower()
-    assert not Path(".shiftlock/runs").exists()
+
+
+def cancel(reason: str) -> dict[str, object]:
+    return {"method": "notifications/cancelled", "params": {"requestId": 1, "reason": reason}}
+
+
+RUN = {"name": "run_check", "arguments": {"max_cost_usd": 1}}
+
+
+@pytest.mark.parametrize(
+    ("tool", "reason", "calls"),
+    [
+        (RUN, "AbortError: This operation was aborted", 1),
+        (RUN, "", 1),
+        (RUN, "Request timed out", 6),
+        ({"name": "get_check"}, "AbortError: This operation was aborted", 1),
+        ({"name": "find_retiring_models"}, "AbortError: This operation was aborted", 6),
+    ],
+)
+def test_a_user_who_interrupts_the_assistant_also_stops_the_paid_check(
+    helper: Assistant, monkeypatch: pytest.MonkeyPatch, tool: dict[str, object], reason: str, calls: int
+) -> None:
+    """A client says the same when it only gave up waiting. Then the check goes on."""
+    Path("shiftlock.yaml").write_text(CONFIG + "concurrency: 1\n", encoding="utf-8")
+    released = Event()
+    provider = block_until(released, monkeypatch)
+    if tool is not RUN:
+        helper.run_check(1)
+    monkeypatch.setattr(assistant, "WAIT_SECONDS", 10)
+    server = Server(helper.tools(), "")
+
+    def client() -> Iterator[str]:
+        yield json.dumps({"id": 1, "method": "tools/call", "params": tool})
+        while not provider.calls:
+            time.sleep(0.001)
+        yield json.dumps(cancel(reason))
+        released.set()
+        assert helper.check
+        helper.check.thread.join(10)
+
+    server.serve(client(), target := io.StringIO())  # type: ignore[arg-type]
+    assert len(provider.calls) == calls
+    assert target.getvalue() == "" or tool["name"] == "find_retiring_models"
+
+
+def test_a_cancel_that_comes_too_late_stops_nothing(helper: Assistant, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The tool has already answered with the progress, and the check goes on in the background."""
+    Path("shiftlock.yaml").write_text(CONFIG + "concurrency: 1\n", encoding="utf-8")
+    released = Event()
+    provider = block_until(released, monkeypatch)
+    server, target = Server(helper.tools(), ""), io.StringIO()
+
+    def client() -> Iterator[str]:
+        yield json.dumps({"id": 1, "method": "tools/call", "params": RUN})
+        while "calls" not in target.getvalue():
+            time.sleep(0.001)
+        yield json.dumps(cancel("AbortError: This operation was aborted"))
+        released.set()
+        assert helper.check
+        helper.check.thread.join(10)
+
+    server.serve(client(), target)  # type: ignore[arg-type]
+    assert len(provider.calls) == 6
+
+
+def test_a_client_that_leaves_ends_the_check_and_its_answers_are_kept(
+    helper: Assistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    Path("shiftlock.yaml").write_text(CONFIG + "concurrency: 1\n", encoding="utf-8")
+    released = Event()
+    provider = block_until(released, monkeypatch)
+    helper.run_check(1)
+    Timer(0.1, released.set).start()
+    Server(helper.tools(), "", helper.close).serve(io.StringIO(""), io.StringIO())
+    assert len(provider.calls) == 1
+    assert "you stopped it after 1 of 6 calls" in assistant.stored_check()
 
 
 def test_a_new_check_can_follow_a_finished_one(helper: Assistant) -> None:

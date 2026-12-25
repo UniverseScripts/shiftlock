@@ -35,7 +35,7 @@
   <tr><th>Cost change</th><td>{{ "%+.0f%%"|format(verdict.cost_change * 100) if verdict.cost_change is not none else "unknown (no price or no token counts)" }}</td></tr>
   <tr><th>Median latency change</th><td>{{ "%+.0f%%"|format(verdict.latency_change * 100) if verdict.latency_change is not none else "n/a" }}</td></tr>
   <tr><th>Provider error rate</th><td>{{ "%.1f%%"|format(verdict.error_rate * 100) }}</td></tr>
-  <tr><th>Cost cap reached</th><td>{{ "yes" if decision.cost_cap_reached else "no" }}</td></tr>
+  {% if decision.stopped %}<tr><th>Stopped early</th><td>{{ decision.stopped }}</td></tr>{% endif %}
   {% if decision.spent_usd is not none %}<tr><th>Cost, at most</th><td>${{ "%.4f"|format(decision.spent_usd) }}</td></tr>{% endif %}
 </table>
 

@@ -254,8 +254,9 @@ def save(
         typer.echo("Keep that file: after the shutdown nobody can make it again.")
         return
     incomplete = [result.completion for result in outcome.results if not is_answer(result.completion)]
-    why = outcome.shut_down or next((item.error or "cut off at the token limit" for item in incomplete), None)
-    typer.echo(f"{left} answer(s) are missing: {why or 'the cost limit was reached'}")
+    why = outcome.shut_down or outcome.stopped
+    why = why or next((item.error or "cut off at the token limit" for item in incomplete), "no answer")
+    typer.echo(f"{left} answer(s) are missing: {why}")
     raise typer.Exit(ExitCode.COST_CAP if outcome.cost_cap_reached else ExitCode.INCONCLUSIVE)
 
 

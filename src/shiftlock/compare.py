@@ -8,8 +8,8 @@ from shiftlock.answers import fingerprint, load_answers, logged_answer, save_ans
 from shiftlock.checks import SCHEMA_READABLE, accept_usual_cut_offs, check_name, evaluate_all, unread_answers
 from shiftlock.config import Config
 from shiftlock.domain import CaseResult, CheckResult, Completion, Decision, Outcome, Role, Source, TestCase, Verdict
-from shiftlock.errors import ConfigError, RunStoppedError
-from shiftlock.estimate import Call, Estimate, estimate_run, planned_calls
+from shiftlock.errors import ConfigError
+from shiftlock.estimate import UNKNOWN_COST, Call, Estimate, estimate_run, planned_calls
 from shiftlock.fix import apply_fix_to_suite, suggest_fix
 from shiftlock.pricing import PriceTable, find_price, load_prices
 from shiftlock.providers import create_provider, unsent_settings
@@ -37,8 +37,16 @@ class Plan:
         return sum(result.source is Source.SAVED for result in self.known)
 
     def require_prices(self) -> None:
-        """A cost cap only holds when every model has a price."""
-        if self.config.max_cost_usd is not None and self.estimate.unpriced_models:
+        """A cost limit only holds when the cost of every call is known."""
+        if self.config.max_cost_usd is None:
+            return
+        if self.estimate.unknown_requests:
+            raise ConfigError(
+                f"max_cost_usd can't hold: nobody can tell beforehand what a request with {UNKNOWN_COST} costs "
+                f"({name_some(self.estimate.unknown_requests)}). Remove these requests from the suite, or remove "
+                "max_cost_usd from shiftlock.yaml."
+            )
+        if self.estimate.unpriced_models:
             unpriced = ", ".join(self.estimate.unpriced_models)
             raise ConfigError(
                 f"max_cost_usd needs a price for {unpriced}. Add it to a YAML file with the same fields as shiftlock's "
@@ -83,14 +91,19 @@ def plan_to_save(config: Config) -> Plan:
 
 
 def ask(plan: Plan, progress: Progress | None = None) -> RunOutcome:
-    """Make the planned calls, and save each answer of the old model at once: a stopped run keeps what it paid for."""
+    """Make the planned calls, and save each answer of the old model at once: a stopped run keeps what it paid for.
+
+    Without a limit of the user's own, the worst case that they saw before is the limit.
+    """
+    limit = plan.config.max_cost_usd
+    config = plan.config.model_copy(update={"max_cost_usd": plan.estimate.max_cost_usd if limit is None else limit})
     names = {role: plan.config.target(role).provider for role in {call.role for call in plan.calls}}
     providers = {name: create_provider(name) for name in set(names.values())}
     by_role = {role: providers[name] for role, name in names.items()}
 
     async def run() -> RunOutcome:
         try:
-            return await run_suite(plan.calls, plan.config, by_role, plan.prices, progress=progress, keep=save_answer)
+            return await run_suite(plan.calls, config, by_role, plan.prices, progress=progress, keep=save_answer)
         finally:
             for provider in providers.values():
                 await provider.close()
@@ -99,7 +112,7 @@ def ask(plan: Plan, progress: Progress | None = None) -> RunOutcome:
 
 
 def compare(plan: Plan, progress: Progress | None = None) -> Comparison:
-    progress = progress or Progress()
+    """A run that ends early is judged too: the verdict names what wasn't tested."""
     config, cases, fixed_cases = plan.config, plan.cases, plan.fixed_cases
     if config.fix:
         provider = config.candidate.provider
@@ -108,10 +121,6 @@ def compare(plan: Plan, progress: Progress | None = None) -> Comparison:
             raise ConfigError(f"fix: shiftlock can't send {', '.join(sorted(unsent))} to {provider}")
 
     outcome = ask(plan, progress)
-    if progress.cut_short:
-        calls = f"{progress.done} of {plan.estimate.calls} calls"
-        cost = "" if outcome.spent_usd is None else f" Cost: at most ${outcome.spent_usd:.4f}."
-        raise RunStoppedError(f"Stopped after {calls}, so there is no verdict.{cost}")
     results = plan.known + outcome.results
     if outcome.shut_down:
         answered = {(result.case_id, result.sample) for result in results if result.role is Role.BASELINE}

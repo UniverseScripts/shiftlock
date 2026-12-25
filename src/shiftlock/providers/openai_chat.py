@@ -6,7 +6,7 @@ from pydantic import SecretStr
 
 from shiftlock.domain import Completion, TestCase
 from shiftlock.importers.openai_jsonl import to_completion
-from shiftlock.providers.base import provider_error
+from shiftlock.providers.base import TIMEOUT, provider_error
 
 
 class OpenAIChat:
@@ -14,7 +14,7 @@ class OpenAIChat:
 
     def __init__(self, api_key: SecretStr, base_url: str | None = None):
         self._client = openai.AsyncOpenAI(
-            api_key=api_key.get_secret_value(), base_url=base_url, max_retries=0, timeout=120
+            api_key=api_key.get_secret_value(), base_url=base_url, max_retries=0, timeout=TIMEOUT
         )
 
     async def close(self) -> None:

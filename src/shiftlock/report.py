@@ -60,6 +60,7 @@ def write_run(
         "candidate": config.candidate.model_dump(),
         "samples_per_case": config.samples_per_case,
         "cost_cap_reached": outcome.cost_cap_reached,
+        "stopped": outcome.stopped,
         "spent_usd": outcome.spent_usd,
         "old_answers": Counter(result.source or "missing" for result in results if result.role is Role.BASELINE),
         "verdict": verdict.model_dump(mode="json"),
