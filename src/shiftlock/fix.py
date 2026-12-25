@@ -2,11 +2,12 @@
 
 import json
 import re
+from collections.abc import Collection
 from dataclasses import dataclass
 
 import yaml
 
-from shiftlock.config import FixConfig
+from shiftlock.config import TOKEN_LIMITS, FixConfig
 from shiftlock.domain import TestCase
 from shiftlock.errors import ConfigError
 
@@ -36,6 +37,8 @@ class Suggestion:
     sources: list[str]
     undocumented: list[str]
     dead_ends: list[str]
+    cut_off: int
+    """How many answers of the new model hit the token limit."""
     completes_a_fix: bool
 
     @property
@@ -47,8 +50,11 @@ class Suggestion:
         action = f"change it to `{line}` in" if self.completes_a_fix else f"add `{line}` to"
         kind, notes = "documented fix to try", list(self.sources)
         if self.undocumented:
-            kind = "fix to try"
             notes.append(f"not documented, seen in our own test: {', '.join(self.undocumented)}")
+        if self.cut_off:
+            notes.append(f"your token limit cut off {self.cut_off} answer(s) of the new model")
+        if self.undocumented or self.cut_off:
+            kind = "fix to try"
         return [f"{kind}: {action} shiftlock.yaml and run again ({', '.join(notes)})", *self.dead_ends]
 
 
@@ -112,11 +118,17 @@ KNOWN_REFUSALS = (
 
 
 def suggest_fix(
-    model: str, errors: list[str], cases: list[TestCase], planned: FixConfig | None = None
+    model: str,
+    errors: list[str],
+    cases: list[TestCase],
+    planned: FixConfig | None = None,
+    cut_off: Collection[str] = (),
+    default_limit: int = 1024,
 ) -> Suggestion | None:
-    """One change for all that the new model refuses in these requests, on top of the user's planned fix.
+    """One change for all that goes wrong with these requests, on top of the user's planned fix.
 
-    An API reports one problem per request, so one known error is enough to look up all the others.
+    An API reports one problem per request, so one known error is enough to look up all the others. `cut_off` names the
+    requests whose answer hit the token limit, and `default_limit` is the limit of those that have none of their own.
     """
     refused = [
         known
@@ -124,7 +136,7 @@ def suggest_fix(
         if model.startswith(known.models) and any(sends(case, known.setting) for case in cases)
     ]
     if not any(re.search(known.error, error, re.IGNORECASE) for known in refused for error in errors):
-        return None
+        refused = []
     start = planned or FixConfig.model_construct(set={}, remove=[])
     missing = [
         (known, known.fix)
@@ -137,18 +149,35 @@ def suggest_fix(
         for known in refused
         if not known.fix
     ]
-    if not missing and not dead_ends:
+    limit = higher_limit(model, cases, cut_off, default_limit) if cut_off else {}
+    if not missing and not dead_ends and not limit:
         return None
     fixes = [start, *(fix for _, fix in missing)]
-    removed = list(dict.fromkeys(name for fix in fixes for name in fix.remove))
-    change = {name: value for fix in fixes for name, value in fix.set.items() if name not in removed}
+    removed = list(dict.fromkeys(name for fix in fixes for name in fix.remove if name not in limit))
+    replaced = TOKEN_LIMITS if limit else set()
+    change = {
+        name: value for fix in fixes for name, value in fix.set.items() if name not in removed and name not in replaced
+    }
     return Suggestion(
-        fix=FixConfig(set=change, remove=removed) if missing else None,
+        fix=FixConfig(set=change | limit, remove=removed) if missing or limit else None,
         sources=list(dict.fromkeys(known.source for known, _ in missing if known.source)),
         undocumented=list(dict.fromkeys(known.setting for known, _ in missing if not known.source)),
         dead_ends=dead_ends,
+        cut_off=len(cut_off),
         completes_a_fix=planned is not None,
     )
+
+
+def higher_limit(model: str, cases: list[TestCase], cut_off: Collection[str], default_limit: int) -> dict[str, int]:
+    """A fix is the same for every request, so the new limit is at least as high as any that stands in one."""
+    limits = {case.id: case.max_tokens or default_limit for case in cases}
+    if model.startswith("claude-"):
+        name = "max_tokens"
+    elif model.startswith(NEWER_OPENAI_MODELS):
+        name = "max_completion_tokens"
+    else:
+        name = next(case.max_tokens_field for case in cases if case.id in cut_off)
+    return {name: max(default_limit, *limits.values(), *(2 * limits[case_id] for case_id in cut_off))}
 
 
 def sends(case: TestCase, setting: str) -> bool:

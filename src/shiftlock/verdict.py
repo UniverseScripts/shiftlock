@@ -4,12 +4,13 @@ from collections import defaultdict
 from collections.abc import Callable
 from statistics import median
 
-from shiftlock.checks import SILENT_ON_CONTENT, UNSCORED_OUTCOMES, kind_of
+from shiftlock.checks import SILENT_ON_CONTENT, WHOLE_ANSWERS, kind_of
 from shiftlock.config import Thresholds
 from shiftlock.domain import (
     REJECTED_REQUEST_CODES,
     CaseResult,
     CheckResult,
+    Completion,
     Decision,
     Outcome,
     Role,
@@ -19,7 +20,6 @@ from shiftlock.domain import (
 )
 
 MAX_NAMED_FAILURES = 3
-UNUSABLE_OUTCOMES = UNSCORED_OUTCOMES - {Outcome.MISSING}
 Measure = Callable[[list[CaseResult]], float | None]
 
 
@@ -30,24 +30,21 @@ def decide(
     thresholds: Thresholds,
     samples_per_case: int,
 ) -> Verdict:
+    """No request may disappear: "go" needs each of them to be compared, or to be one that never worked anyway."""
     results_by_case: dict[str, list[CaseResult]] = defaultdict(list)
     for result in results:
         results_by_case[result.case_id].append(result)
+    old, new = answers_by_case(results, Role.BASELINE), answers_by_case(results, Role.CANDIDATE)
+    names = [case.id for case in cases]
+    never_worked = {name for name in names if not any(map(is_reply, old[name])) and any(map(is_rejection, old[name]))}
+    unanswered = {name for name in names if not any(map(is_reply, old[name]))} - never_worked
+    rejected = {name for name in names if any(map(is_rejection, new[name]))} - never_worked
+    untested = {name for name in names if not any(map(is_reply, new[name]))} - never_worked - rejected
     usable = {
-        case.id
-        for case in cases
-        if len(results_by_case[case.id]) == 2 * samples_per_case
-        and all(result.completion.outcome not in UNUSABLE_OUTCOMES for result in results_by_case[case.id])
-    }
-    incomplete = {result.case_id for result in results if result.completion.outcome is Outcome.MISSING}
-    unanswered = {
-        case_id
-        for case_id in incomplete
-        if all(
-            result.completion.outcome is Outcome.MISSING
-            for result in results_by_case[case_id]
-            if result.role is Role.BASELINE
-        )
+        name
+        for name in names
+        if any(map(is_reply, new[name]))
+        and (name in unanswered or any(answer.outcome in WHOLE_ANSWERS for answer in old[name]))
     }
 
     outcomes: dict[tuple[str, str, Role], list[bool]] = defaultdict(list)
@@ -59,7 +56,6 @@ def decide(
 
     compared = any(kind_of(check) not in SILENT_ON_CONTENT for check in check_results if check.case_id in usable)
 
-    rejected = rejected_by_candidate(results_by_case)
     regressions = sorted(f"{case_id}: request_rejected" for case_id in rejected)
     advisory_regressions: list[str] = []
     failed_checks: list[str] = []
@@ -75,7 +71,13 @@ def decide(
                 failed = f"failed {tries.count(False)} of {len(tries)} tries " if len(tries) > 1 else ""
                 (failed_alone if case_id in unanswered else failed_checks).append(f"{case_id} {failed}({check_name})")
 
-    comparable = [result for result in results if result.case_id in usable - incomplete]
+    # Cost and time compare the same number of calls on both sides.
+    comparable = [
+        result
+        for in_case in results_by_case.values()
+        if len(in_case) == 2 * samples_per_case and all(one.completion.outcome in WHOLE_ANSWERS for one in in_case)
+        for result in in_case
+    ]
     error_rate = (
         sum(result.completion.outcome is Outcome.ERROR for result in results) / len(results) if results else 1.0
     )
@@ -101,6 +103,13 @@ def decide(
         reasons.append(
             f"{len(failed_alone)} blocking check(s) failed on the candidate, with no old answer to compare: "
             + name_some(failed_alone)
+        )
+    if untested:
+        errors = (answer.error for name in sorted(untested) for answer in new[name] if answer.error)
+        example = f", e.g. {error}" if (error := next(errors, None)) else ""
+        reasons.append(
+            f"{len(untested)} of {len(cases)} request(s) got no answer from the candidate "
+            f"({name_some(sorted(untested))}){example}"
         )
     if unanswered:
         reasons.append(
@@ -135,6 +144,11 @@ def decide(
         known = [name for name, change in changes.items() if change is not None]
         within = f", and {' and '.join(known)} {'are' if len(known) > 1 else 'is'} within limits" if known else ""
         reasons.append(f"no regressions{within}")
+    if nothing_to_lose := sorted(set(names) - usable - rejected - untested):
+        reasons.append(
+            f"not compared: {len(nothing_to_lose)} of {len(cases)} request(s) that the old model rejected or cut off "
+            f"({name_some(nothing_to_lose)})"
+        )
 
     return Verdict(
         decision=decision,
@@ -156,21 +170,22 @@ def name_some(failures: list[str]) -> str:
     return ", ".join(failures[:MAX_NAMED_FAILURES]) + (f" and {more} more" if more > 0 else "")
 
 
-def rejected_by_candidate(results_by_case: dict[str, list[CaseResult]]) -> set[str]:
-    """Cases the baseline answered but the candidate refused as an invalid request, e.g. a removed parameter."""
-    rejected = set()
-    for case_id, case_results in results_by_case.items():
-        baseline_ok = all(
-            result.completion.outcome is not Outcome.ERROR for result in case_results if result.role is Role.BASELINE
-        )
-        candidate_rejected = any(
-            result.completion.status_code in REJECTED_REQUEST_CODES
-            for result in case_results
-            if result.role is Role.CANDIDATE
-        )
-        if baseline_ok and candidate_rejected:
-            rejected.add(case_id)
-    return rejected
+def answers_by_case(results: list[CaseResult], role: Role) -> dict[str, list[Completion]]:
+    answers: dict[str, list[Completion]] = defaultdict(list)
+    for result in results:
+        if result.role is role:
+            answers[result.case_id].append(result.completion)
+    return answers
+
+
+def is_reply(answer: Completion) -> bool:
+    """The model said something, even if it was cut off or a refusal. A passing error says nothing about the model."""
+    return answer.outcome in WHOLE_ANSWERS or answer.outcome is Outcome.TRUNCATED
+
+
+def is_rejection(answer: Completion) -> bool:
+    """The API calls the request invalid, e.g. because of a removed parameter. It will do so every time."""
+    return answer.status_code in REJECTED_REQUEST_CODES
 
 
 def total_cost(results: list[CaseResult]) -> float | None:
@@ -200,3 +215,12 @@ def pass_rate(check_results: list[CheckResult], usable: set[str], role: Role) ->
 
 def candidate_errors(results: list[CaseResult]) -> list[str]:
     return [result.completion.error for result in results if result.role is Role.CANDIDATE and result.completion.error]
+
+
+def cut_off_by_candidate(results: list[CaseResult]) -> set[str]:
+    """The requests whose new answer hit the token limit, although the old one never did."""
+    cut_off: dict[Role, set[str]] = defaultdict(set)
+    for result in results:
+        if result.completion.outcome is Outcome.TRUNCATED:
+            cut_off[result.role].add(result.case_id)
+    return cut_off[Role.CANDIDATE] - cut_off[Role.BASELINE]

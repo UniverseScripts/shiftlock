@@ -17,7 +17,7 @@ from shiftlock.report import new_run_id, write_run
 from shiftlock.retirements import has_ended
 from shiftlock.runner import Progress, RunOutcome, case_result, run_suite
 from shiftlock.suite import load_suite, untested_settings
-from shiftlock.verdict import candidate_errors, decide
+from shiftlock.verdict import candidate_errors, cut_off_by_candidate, decide
 
 NO_ANSWER = Completion(api="none", latency_ms=0, outcome=Outcome.MISSING)
 
@@ -132,13 +132,18 @@ def compare(plan: Plan, progress: Progress | None = None) -> Comparison:
             check.model_copy(update={"role": Role.CANDIDATE_WITH_FIX}) if check.role is Role.CANDIDATE else check
             for check in checks_with_fix
         ]
-        errors = candidate_errors(with_fix_as_candidate(results))
-        if suggestion := suggest_fix(config.candidate.model, errors, fixed_cases, config.fix):
-            verdict_with_fix.reasons += suggestion.lines
-    elif suggestion := suggest_fix(config.candidate.model, candidate_errors(as_sent), cases):
-        verdict.reasons += suggestion.lines
+        verdict_with_fix.reasons += suggested(config, fixed_cases, with_fix_as_candidate(results))
+    else:
+        verdict.reasons += suggested(config, cases, as_sent)
     directory = write_run(new_run_id(), config, outcome, check_results, verdict, checks_with_fix, verdict_with_fix)
     return Comparison(directory.name, directory / "report.html", verdict.decision, outcome.cost_cap_reached)
+
+
+def suggested(config: Config, cases: list[TestCase], results: list[CaseResult]) -> list[str]:
+    """What to change in the requests so that the new model answers them, in the words of a verdict."""
+    errors, cut_off = candidate_errors(results), cut_off_by_candidate(results)
+    suggestion = suggest_fix(config.candidate.model, errors, cases, config.fix, cut_off, config.max_tokens)
+    return suggestion.lines if suggestion else []
 
 
 def without_asking(call: Call, config: Config, prices: PriceTable) -> CaseResult:

@@ -382,5 +382,5 @@ def test_a_passing_error_is_not_kept_as_an_answer(models: Models) -> None:
 def test_the_real_replies_of_both_providers_are_understood(models: Models, reply: str, gone: bool) -> None:
     models.old = refusal(f"HTTP 404: {reply}", 404)
     result = invoke("run", "--yes")
-    assert ("no answer from the old model" in result.output) is gone
+    assert ("of calls failed" in result.output) is not gone, "a mistyped name is an error, a shutdown isn't"
     assert result.exit_code == (ExitCode.CONDITIONAL if gone else ExitCode.INCONCLUSIVE)
