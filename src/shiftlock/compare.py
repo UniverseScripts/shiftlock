@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from shiftlock.answers import fingerprint, load_answers, logged_answer, save_answer
-from shiftlock.checks import SCHEMA_READABLE, evaluate_all, unread_answers
+from shiftlock.checks import SCHEMA_READABLE, accept_usual_cut_offs, check_name, evaluate_all, unread_answers
 from shiftlock.config import Config
 from shiftlock.domain import CaseResult, CheckResult, Completion, Decision, Outcome, Role, Source, TestCase, Verdict
 from shiftlock.errors import ConfigError, RunStoppedError
@@ -121,9 +121,10 @@ def compare(plan: Plan, progress: Progress | None = None) -> Comparison:
             if call.role is Role.BASELINE and (call.case.id, call.sample) not in answered
         ]
     results.sort(key=lambda result: (result.case_id, result.sample, result.role.value))
-    outcome = replace(outcome, results=results)
     run_id = new_run_id()
     write_answers(run_id, results)
+    results = accept_usual_cut_offs(cases, results)
+    outcome = replace(outcome, results=results)
 
     as_sent = [result for result in results if result.role is not Role.CANDIDATE_WITH_FIX]
     check_results, verdict = judge(cases, as_sent, config)
@@ -157,19 +158,36 @@ def without_asking(call: Call, config: Config, prices: PriceTable) -> CaseResult
 def judge(cases: list[TestCase], results: list[CaseResult], config: Config) -> tuple[list[CheckResult], Verdict]:
     check_results = evaluate_all(cases, results, config.checks)
     verdict = decide(cases, results, check_results, config.thresholds, config.samples_per_case)
+    verdict.reasons += left_out(cases, results, check_results, config)
+    return check_results, verdict
+
+
+def left_out(
+    cases: list[TestCase], results: list[CaseResult], check_results: list[CheckResult], config: Config
+) -> list[str]:
+    """What the verdict doesn't cover, whatever it says."""
+    notes: list[str] = []
     if unread := unread_answers(results, check_results, Role.CANDIDATE):
-        verdict.reasons.append(
+        notes.append(
             f"not compared: the wording of {len(unread)} of {len(cases)} answer(s). "
             "Read them in the report, or add a rule for them"
         )
     if unreadable := {check.case_id: check.detail for check in check_results if check.check == SCHEMA_READABLE}:
         names, example = name_some(sorted(unreadable)), next(iter(unreadable.values()))
-        verdict.reasons.append(
+        notes.append(
             f"not tested: the JSON schema of {len(unreadable)} of {len(cases)} request(s) ({names}), because shiftlock "
             f"can't read it: {example}"
         )
-    verdict.reasons.extend(untested_settings(cases, {config.baseline.provider, config.candidate.provider}))
-    return check_results, verdict
+    no_answer = (Outcome.ERROR, Outcome.MISSING)
+    answers = [one for one in results if one.role is Role.CANDIDATE and one.completion.outcome not in no_answer]
+    unknown = sum(answer.cost_usd is None for answer in answers)
+    for rule in config.checks:
+        if rule.kind == "max_cost_usd" and unknown:
+            name = check_name(rule)
+            notes.append(
+                f"not tested: your rule {name} for {unknown} of {len(answers)} answers, because their cost is unknown"
+            )
+    return notes + untested_settings(cases, {config.baseline.provider, config.candidate.provider})
 
 
 def with_fix_as_candidate(results: list[CaseResult]) -> list[CaseResult]:

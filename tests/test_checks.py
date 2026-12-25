@@ -105,6 +105,8 @@ def test_configured_checks() -> None:
     assert found["contains:refund"] and found["not_contains:sorry"] and found['regex:"intent":\\s*"\\w+"']
     assert not found["max_latency_ms:400"]
     assert not found["max_cost_usd:0.01"]
+    without_cost = outcomes(evaluate(case, result(completion('{"intent": "refund"}')), [], checks))
+    assert without_cost == {name: passed for name, passed in found.items() if name != "max_cost_usd:0.01"}
 
 
 def advisory(case: TestCase, new: Completion, old: list[Completion], role: Role = Role.CANDIDATE) -> dict[str, str]:
