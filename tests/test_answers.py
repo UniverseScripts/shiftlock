@@ -365,3 +365,22 @@ def test_a_passing_error_is_not_kept_as_an_answer(models: Models) -> None:
     assert "Saved 0 answer(s)" in first.output and "overloaded" in first.output
     models.old = GOOD
     assert "Saved 4 answer(s)" in invoke("save", "--yes").output
+
+
+@pytest.mark.parametrize(
+    ("reply", "gone"),
+    [
+        (
+            "The model `gpt-4-turbo` has been deprecated, learn more here: https://platform.openai.com/docs/deprecations",
+            True,
+        ),
+        ("The model `gpt-made-up-9` does not exist or you do not have access to it.", False),
+        ("model: claude-sonnet-4-5-20250929 was not found. It was retired on 2026-11-30.", True),
+        ("model: claude-made-up-9", False),
+    ],
+)
+def test_the_real_replies_of_both_providers_are_understood(models: Models, reply: str, gone: bool) -> None:
+    models.old = refusal(f"HTTP 404: {reply}", 404)
+    result = invoke("run", "--yes")
+    assert ("no answer from the old model" in result.output) is gone
+    assert result.exit_code == (ExitCode.CONDITIONAL if gone else ExitCode.INCONCLUSIVE)
