@@ -7,7 +7,7 @@ every line that the map names, and refuses the ones that are wrong.
 import datetime as dt
 import re
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Annotated, Any, Literal
 
@@ -19,6 +19,10 @@ from shiftlock.security import clean
 
 DAYS_AHEAD = 90
 MOVED_AT_MOST = 10  # lines; further away, the same word is probably another place
+NOT_THE_APP = re.compile(
+    r"(^|/)(__tests__|tests?|specs?|benchmarks?|fixtures|examples?)/|(^|/)(test_[^/]*|[^/]*(_test|\.test|\.spec)\.\w+):",
+    re.IGNORECASE,
+)
 REFERENCE = re.compile(r"(?P<path>.+?):(?P<line>[1-9]\d*)(?:\s+(?P<word>.+))?")
 
 HOW_TO = """\
@@ -46,18 +50,20 @@ steps:
             effect: saved with the ticket
 ```
 
-- Every reference is `path:line word`, and the word must stand on that line. Leave the word out if it is the name of
-  the field or the model.
-- fields: every value that the prompt or the schema asks for. A plain-text answer is one field called text, without
-  asked_at.
+- Every reference is `path:line word`, and the word must stand on that line as a whole word. Leave the word out if it
+  is the name of the field or the model.
+- call: the line of this step. If several steps share a helper, each step has its own line, not the one in the helper.
+- fields: every single value that the prompt or the schema asks for, also those inside objects and lists, not the
+  object itself. A plain-text answer is one field called text, without asked_at.
 - uses: follow each value from the parsed answer on, into other files and under other names, to where it is saved,
   shown, sent or compared, or decides something. The most important places first, at most 6 for each field.
 - effect: what a user or a later step would notice, in at most 12 words.
 - on_error: what happens when the model is gone (HTTP 404) or the answer can't be read. Follow the error to the place
   that catches it. quiet is true if the app then goes on without stopping or telling anyone. A line in a log is not
-  telling.
+  telling. If another model takes over, say so in the effect.
 - model: if the name comes from a setting, give the default that stands in the code; without a default, the name of the
-  setting. If a step tries several models, give the first.
+  setting. If a step tries several models, give the first. model_at is the line that sets the name or hands it to the
+  call, not one that only reports it.
 - Leave out tests, examples and code that nothing calls. More than 8 steps? Map the 8 whose answers matter most.
 - Don't change the code.
 
@@ -155,8 +161,10 @@ class CheckedMap:
     not_on_the_map: list[Found]
 
     @property
-    def moved(self) -> int:
-        return sum(reference.line != line for (reference, _), line in self.lines.items())
+    def moved(self) -> list[str]:
+        """The lines that stand somewhere else than the map says, such as `app/queue.py:2 to 5`."""
+        moved = [(reference, line) for (reference, _), line in self.lines.items() if reference.line != line]
+        return [f"{reference.path}:{reference.line} to {line}" for reference, line in moved]
 
     def place(self, reference: Reference, name: str = "") -> str:
         return f"{reference.path}:{self.lines[reference, reference.word or name]}"
@@ -191,7 +199,11 @@ def check_map(ai_map: AiMap, folder: Path) -> CheckedMap:
         written = find_models([Hit(step.model_at.path, line, name, "")], today, DAYS_AHEAD)
         models.append((same_place or same_name or written)[0])
     on_the_map = {item.model for item in models}
-    return CheckedMap(ai_map, lines, problems, models, [item for item in in_code if item.model not in on_the_map])
+    in_app = [
+        replace(item, places=[place for place in item.places if not NOT_THE_APP.search(place)]) for item in in_code
+    ]
+    missing = [item for item in in_app if item.places and item.model not in on_the_map]
+    return CheckedMap(ai_map, lines, problems, models, missing)
 
 
 def find_line(folder: Path, reference: Reference, word: str) -> int:

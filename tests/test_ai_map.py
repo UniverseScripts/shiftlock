@@ -183,8 +183,9 @@ def test_a_line_that_moved_a_little_is_found_again() -> None:
     Path("app/queue.py").write_text("import json\nimport os\n\n" + QUEUE, encoding="utf-8")
     result = show(triage_map())
     assert result.exit_code == ExitCode.GO, result.output
-    assert "app/queue.py:5" in result.output and "app/queue.py:2 " not in result.output
-    assert "3 lines have moved" in result.output and "update the map" in result.output
+    assert "app/queue.py:5  " in result.output and "app/queue.py:2  " not in result.output
+    assert "3 lines have moved (app/queue.py:2 to 5, " in result.output, result.output
+    assert "update the map" in result.output
 
 
 def test_a_reference_can_have_backslashes_spaces_and_brackets() -> None:
@@ -236,6 +237,26 @@ def test_a_model_in_the_code_that_is_on_no_step_is_named() -> None:
     result = show(triage_map())
     assert result.exit_code == ExitCode.GO
     assert "claude-haiku-4-5 (app/summary.py:1)" in result.output and "on no step" in result.output
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "tests/run.py",
+        "app/__tests__/triage.js",
+        "app/triage.test.ts",
+        "app/test_triage.py",
+        "benchmarks/run.py",
+        "examples/x.py",
+    ],
+)
+def test_a_model_that_only_tests_or_examples_name_is_not_a_missing_step(path: str) -> None:
+    for file in (Path(path), Path("web/summary.py")):
+        file.parent.mkdir(parents=True, exist_ok=True)
+    Path(path).write_text('MODEL = "claude-haiku-4-5"\n', encoding="utf-8")
+    assert "on no step" not in show(triage_map()).output
+    Path("web/summary.py").write_text('MODEL = "claude-haiku-4-5"\n', encoding="utf-8")
+    assert "on no step: claude-haiku-4-5 (web/summary.py:1)" in show(triage_map()).output
 
 
 @pytest.mark.parametrize(

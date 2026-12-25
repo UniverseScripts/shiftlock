@@ -74,9 +74,10 @@ def map_summary(checked: CheckedMap) -> str:
     counts = [count(len(steps), "AI step"), count(len(fields), "field"), count(uses, "use")]
     text = [f"{', '.join(counts)}. All {lines} lines that the map names are in the code."]
     if checked.moved:
-        moved = "1 line has" if checked.moved == 1 else f"{checked.moved} lines have"
+        moved = "1 line has" if len(checked.moved) == 1 else f"{len(checked.moved)} lines have"
         text.append(
-            f"{moved} moved. You see the nearest line with the same word; let your coding assistant update the map."
+            f"{moved} moved ({shorten(checked.moved)}). You see the nearest line with the same word; "
+            "let your coding assistant update the map."
         )
     for step, model in zip(steps, checked.models, strict=True):
         text.append(f"\n{step.name} ({checked.place(step.call)})")
