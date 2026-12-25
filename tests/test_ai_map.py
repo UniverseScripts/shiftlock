@@ -246,6 +246,10 @@ def test_a_model_in_the_code_that_is_on_no_step_is_named() -> None:
         "app/__tests__/triage.js",
         "app/triage.test.ts",
         "app/test_triage.py",
+        "app/triage_test.py",
+        "app/triage.spec.ts",
+        "spec/run.py",
+        "fixtures/run.py",
         "benchmarks/run.py",
         "examples/x.py",
     ],
@@ -254,7 +258,8 @@ def test_a_model_that_only_tests_or_examples_name_is_not_a_missing_step(path: st
     for file in (Path(path), Path("web/summary.py")):
         file.parent.mkdir(parents=True, exist_ok=True)
     Path(path).write_text('MODEL = "claude-haiku-4-5"\n', encoding="utf-8")
-    assert "on no step" not in show(triage_map()).output
+    result = show(triage_map())
+    assert result.exit_code == ExitCode.GO and "on no step" not in result.output, result.output
     Path("web/summary.py").write_text('MODEL = "claude-haiku-4-5"\n', encoding="utf-8")
     assert "on no step: claude-haiku-4-5 (web/summary.py:1)" in show(triage_map()).output
 
