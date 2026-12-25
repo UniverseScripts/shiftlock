@@ -37,6 +37,11 @@ def new_run_id() -> str:
     return f"{datetime.now(UTC):%Y%m%d-%H%M%S}-{secrets.token_hex(3)}"
 
 
+def write_answers(run_id: str, results: list[CaseResult]) -> None:
+    """Before anything is judged, so that no mistake after that can lose answers that were paid for."""
+    write_private_file(RUNS / run_id / "raw.jsonl", "".join(result.model_dump_json() + "\n" for result in results))
+
+
 def write_run(
     run_id: str,
     config: Config,
@@ -82,7 +87,6 @@ def write_run(
                 "unread": unread_pairs(results, fixed_checks, Role.CANDIDATE_WITH_FIX),
             }
         )
-    write_private_file(directory / "raw.jsonl", "".join(result.model_dump_json() + "\n" for result in results))
     write_private_file(directory / "scores.jsonl", "".join(check.model_dump_json() + "\n" for check in check_results))
     write_private_file(directory / "decision.json", json.dumps(decision, indent=2) + "\n")
     write_private_file(directory / "report.html", render_html(decision, sections))

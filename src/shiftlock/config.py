@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 from typing import Any, Literal, Self
 
@@ -30,6 +31,27 @@ class CheckConfig(StrictModel):
     kind: CheckKind
     value: str | float
     blocking: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def check_value(cls, rule: Any) -> Any:
+        """YAML turns 2023, yes and 12:30 into other values without a word, and a rule must not look for those."""
+        if not isinstance(rule, dict) or "value" not in rule:
+            return rule
+        kind, value = rule.get("kind"), rule["value"]
+        if kind in ("max_latency_ms", "max_cost_usd"):
+            if type(value) not in (int, float) or not value > 0:
+                raise ValueError(f"{kind} needs a number above 0")
+        elif not isinstance(value, str):
+            raise ValueError(f'{kind} needs its value in quotes, such as value: "12:30"')
+        elif not value:
+            raise ValueError(f"{kind} needs a text to look for")
+        elif kind == "regex":
+            try:
+                re.compile(value)
+            except re.error as error:
+                raise ValueError(f"regex can't read this pattern: {error}") from error
+        return rule
 
 
 class Thresholds(StrictModel):
@@ -121,6 +143,8 @@ def load_config(path: Path = CONFIG_FILE) -> Config:
 def load_yaml[Content: BaseModel](path: Path, content: type[Content]) -> Content:
     try:
         return content.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")) or {})
+    except UnicodeDecodeError as error:
+        raise ConfigError(f"{path} is not saved as UTF-8") from error
     except yaml.YAMLError as error:
         raise ConfigError(f"{path} is not valid YAML: {error}") from error
     except ValidationError as error:

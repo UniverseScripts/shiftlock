@@ -190,6 +190,52 @@ def test_a_bare_value_in_place_of_an_object_is_a_change(asked: dict[str, str] | 
     assert advisory(case, completion("12"), old) == {"same_values_as_baseline": 'answer: {"total": 12} -> 12'}
 
 
+UNREADABLE = {
+    r"^\\p{L}+$": {"pattern": r"^\p{L}+$"},
+    "components": {"$ref": "#/components/schemas/Name"},
+    "127.0.0.1": {"$ref": "http://127.0.0.1:9/name.json"},
+    "win.ini": {"$ref": "file:///C:/Windows/win.ini"},
+    "any": {"type": "any"},
+}
+
+
+@pytest.mark.parametrize("rule", UNREADABLE.values(), ids=UNREADABLE)
+def test_a_schema_that_cannot_be_read_costs_one_check_and_not_the_run(rule: dict[str, str]) -> None:
+    schema = {"type": "object", "properties": {"who": rule}}
+    asked = schema_case().model_copy(update={"output_schema": schema})
+    checks = evaluate(asked, result(completion('{"who": "Ana"}')), [], [])
+    assert outcomes(checks) == {"json_valid": True, "schema_readable": False}
+    case = tool_case()
+    case.tools[0]["function"]["parameters"] = schema
+    called = completion(tool_calls=[tool_call("lookup_order", who="Ana")])
+    assert outcomes(evaluate(case, result(called), [], [])) == {
+        "answered": True,
+        "tool_calls_valid": True,
+        "schema_readable": False,
+    }
+    unknown = completion(tool_calls=[tool_call("lookup_order", who="Ana"), tool_call("made_up")])
+    assert outcomes(evaluate(case, result(unknown), [], []))["tool_calls_valid"] is False
+    assert [blocking for name, blocking, _, _ in checks if name == "schema_readable"] == [False]
+
+
+def test_a_schema_never_makes_shiftlock_download_anything(monkeypatch: pytest.MonkeyPatch) -> None:
+    fetched: list[object] = []
+    monkeypatch.setattr("urllib.request.urlopen", lambda *args, **_: fetched.append(args))
+    schema = {"type": "object", "properties": {"a": {"$ref": "http://example.test/a.json"}, "b": {"$ref": "file:///b"}}}
+    case = schema_case().model_copy(update={"output_schema": schema})
+    evaluate(case, result(completion('{"a": 1}')), [], [])
+    evaluate(case, result(completion('{"b": 1}')), [], [])
+    assert not fetched
+
+
+@pytest.mark.parametrize("choice", ["required", {"type": "function", "function": {"name": "lookup_order"}}])
+def test_a_required_tool_call_must_be_made(choice: object) -> None:
+    case = tool_case().model_copy(update={"tool_choice": choice})
+    called = completion(tool_calls=[tool_call("lookup_order", order_id="A7")])
+    assert outcomes(evaluate(case, result(called), [], []))["tool_calls_valid"] is True
+    assert outcomes(evaluate(case, result(completion("Which order?")), [], []))["tool_calls_valid"] is False
+
+
 def test_many_changes_are_cut_short() -> None:
     old, new = ({name: number for name in "abcdefgh"} for number in (1, 2))
     case = tool_case().model_copy(update={"tools": []})

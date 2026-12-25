@@ -217,6 +217,12 @@ checks:
   - {kind: not_contains, value: "As an AI", blocking: true}
 ```
 
+Put the text of a rule in quotes: without them, YAML reads `12:30` as 750 and `yes` as true. shiftlock checks your rules
+before the first call and names the ones that it can't use.
+
+**A schema that shiftlock can't read** costs that one check, not the run. It needs a pattern that Python understands (not
+`\p{L}`) and a `$ref` that points into the same schema. The verdict says "not tested" and names the request.
+
 ## Retest with a fix
 
 If the new model rejects your requests, name the change you plan to make in `shiftlock.yaml`:

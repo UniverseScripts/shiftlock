@@ -4,6 +4,7 @@ from collections import defaultdict
 from typing import Any
 
 from jsonschema import Draft202012Validator
+from referencing import Registry
 
 from shiftlock.config import CheckConfig
 from shiftlock.domain import CaseResult, CheckResult, Completion, Outcome, Role, TestCase
@@ -11,6 +12,7 @@ from shiftlock.values import CODE_FENCE, compare_values, content_of, is_prose, s
 
 WHOLE_ANSWERS = {Outcome.COMPLETE, Outcome.REFUSED}
 SILENT_ON_CONTENT = {"answered", "max_latency_ms", "max_cost_usd"}
+SCHEMA_READABLE = "schema_readable"
 RULES_ON_TEXT = {"contains", "not_contains", "regex"}
 READS_THE_TEXT = {"json_valid", "same_label_as_baseline"} | RULES_ON_TEXT
 MAX_LABEL_LENGTH = 40
@@ -71,7 +73,10 @@ def evaluate(
         outcomes.append(("json_valid", True, error is None, error or ""))
         content = content if error else ("json", parsed)
         if case.output_schema is not None:
-            outcomes.append(("schema_match", True, *schema_match(parsed, case.output_schema)))
+            matches, detail = schema_match(parsed, case.output_schema)
+            unreadable = matches is None
+            name = SCHEMA_READABLE if unreadable else "schema_match"
+            outcomes.append((name, not unreadable, bool(matches), detail))
     else:
         text = (completion.text or "").strip()
         answered = completion.outcome is not Outcome.REFUSED and bool(text or completion.tool_calls)
@@ -86,7 +91,7 @@ def evaluate(
                 changed = "" if text in labels else f"{shown((old_answers[0].text or '').strip())} -> {shown(text)}"
                 outcomes.append(("same_label_as_baseline", False, not changed, changed))
     if case.tools:
-        outcomes.append(("tool_calls_valid", True, *tool_calls_valid(case, result)))
+        outcomes += tool_checks(case, completion)
         if case.expected_tool_calls is None and old_answers and result.role is Role.CANDIDATE:
             outcomes.append(("same_tools_as_baseline", False, *same_tools(completion, old_answers)))
     if case.expected_tool_calls is not None:
@@ -111,33 +116,36 @@ def parse_json(text: str | None) -> tuple[Any, str | None]:
     return None, problem
 
 
-def schema_match(parsed: Any, schema: dict[str, Any]) -> tuple[bool, str]:
+def schema_match(parsed: Any, schema: dict[str, Any]) -> tuple[bool | None, str]:
+    """None if the schema itself can't be used here. The empty registry keeps a `$ref` from downloading anything."""
     if parsed is None:
         return False, "no JSON to validate"
-    error = next(iter(Draft202012Validator(schema).iter_errors(parsed)), None)
+    try:
+        error = next(iter(Draft202012Validator(schema, registry=Registry()).iter_errors(parsed)), None)
+    except Exception as problem:
+        return None, (str(problem).splitlines() or [type(problem).__name__])[0][:120]
     if error is None:
         return True, ""
     path = "/".join(str(part) for part in error.absolute_path) or "(root)"
     return False, f"{path}: {error.message[:200]}"
 
 
-def tool_calls_valid(case: TestCase, result: CaseResult) -> tuple[bool, str]:
+def tool_checks(case: TestCase, answer: Completion) -> list[Check]:
     schemas = {tool["function"]["name"]: tool["function"].get("parameters") for tool in case.tools}
-    calls = result.completion.tool_calls
     must_call = case.tool_choice == "required" or isinstance(case.tool_choice, dict)
-    if must_call and not calls:
-        return False, "a tool call was required but none was made"
-    for call in calls:
+    problems = ["a tool call was required but none was made"] if must_call and not answer.tool_calls else []
+    unreadable: list[str] = []
+    for call in answer.tool_calls:
         if call.name not in schemas:
-            return False, f"called unknown tool {call.name!r}"
-        if call.arguments is None:
-            return False, f"{call.name}: arguments are not a JSON object"
-        schema = schemas[call.name]
-        if schema:
-            passed, detail = schema_match(call.arguments, schema)
-            if not passed:
-                return False, f"{call.name}: {detail}"
-    return True, ""
+            problems.append(f"called unknown tool {call.name!r}")
+        elif call.arguments is None:
+            problems.append(f"{call.name}: arguments are not a JSON object")
+        elif schema := schemas[call.name]:
+            matches, detail = schema_match(call.arguments, schema)
+            if not matches:
+                (unreadable if matches is None else problems).append(f"{call.name}: {detail}")
+    checks: list[Check] = [("tool_calls_valid", True, not problems, problems[0] if problems else "")]
+    return checks + [(SCHEMA_READABLE, False, False, detail) for detail in unreadable[:1]]
 
 
 def tool_call_match(case: TestCase, result: CaseResult) -> tuple[bool, str]:

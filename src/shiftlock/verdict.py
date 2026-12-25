@@ -4,7 +4,7 @@ from collections import defaultdict
 from collections.abc import Callable
 from statistics import median
 
-from shiftlock.checks import SILENT_ON_CONTENT, WHOLE_ANSWERS, hit_our_limit, kind_of
+from shiftlock.checks import SCHEMA_READABLE, SILENT_ON_CONTENT, WHOLE_ANSWERS, hit_our_limit, kind_of
 from shiftlock.config import Thresholds
 from shiftlock.domain import (
     REJECTED_REQUEST_CODES,
@@ -32,6 +32,7 @@ def decide(
     samples_per_case: int,
 ) -> Verdict:
     """No request may disappear: "go" needs each of them to be compared, or to be one that never worked anyway."""
+    check_results = [check for check in check_results if check.check != SCHEMA_READABLE]
     results_by_case: dict[str, list[CaseResult]] = defaultdict(list)
     for result in results:
         results_by_case[result.case_id].append(result)

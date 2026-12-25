@@ -1095,6 +1095,7 @@ dependencies = [
     { name = "openai" },
     { name = "pydantic" },
     { name = "pyyaml" },
+    { name = "referencing" },
     { name = "typer" },
 ]
 
@@ -1115,6 +1116,7 @@ requires-dist = [
     { name = "openai", specifier = ">=3.24.0" },
     { name = "pydantic", specifier = ">=2.13.5" },
     { name = "pyyaml", specifier = ">=6.0.3" },
+    { name = "referencing", specifier = ">=0.37.0" },
     { name = "typer", specifier = ">=0.27.2" },
 ]
 
