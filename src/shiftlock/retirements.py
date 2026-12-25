@@ -9,7 +9,7 @@ from importlib.resources import files
 import yaml
 from pydantic import BaseModel, ConfigDict
 
-FIRST_ID = re.compile(r"[a-z0-9.]+(?:-[a-z0-9.]+)+")
+MODEL_ID = re.compile(r"o\d|[a-z0-9.]+(?:-[a-z0-9.]+)+")
 
 
 class Retirement(BaseModel):
@@ -53,13 +53,25 @@ def find_retirement(model: str) -> Retirement | None:
     return max(versions, key=lambda entry: entry.date or dt.date.min, default=None)
 
 
+def model_ids(words: str | None) -> list[str]:
+    """The IDs in a provider's own words, such as "gpt-5, or gpt-4.1 for simple tasks"."""
+    first_words = [part.split()[0] for part in re.split(r",? or ", words or "") if part.strip()]
+    return [word for word in first_words if MODEL_ID.fullmatch(word)]
+
+
 def final_replacement(retirement: Retirement, listed: Mapping[str, Retirement]) -> str | None:
     """The listed replacement, or its own replacement if that one shuts down too."""
     seen = {retirement.model}
-    while retirement.replacement and (match := FIRST_ID.search(retirement.replacement)):
-        following = listed.get(match.group())
+    while named := model_ids(retirement.replacement):
+        following = listed.get(named[0])
         if following is None or following.model in seen or not following.replacement:
             break
         seen.add(following.model)
         retirement = following
     return retirement.replacement
+
+
+def replacements(model: str) -> list[str]:
+    """The model IDs that the provider names instead of this one."""
+    retirement = find_retirement(model)
+    return model_ids(final_replacement(retirement, load_retirements())) if retirement else []

@@ -1,4 +1,5 @@
 import json
+import re
 from datetime import date
 from pathlib import Path
 
@@ -7,7 +8,7 @@ from typer.testing import CliRunner
 
 from shiftlock import cli
 from shiftlock.errors import ExitCode
-from shiftlock.retirements import Retirement, final_replacement, find_retirement, load_retirements
+from shiftlock.retirements import Retirement, final_replacement, find_retirement, load_retirements, replacements
 from shiftlock.scan import Status, find_models, scan_path, scan_text
 
 TODAY = date(2026, 12, 25)
@@ -149,6 +150,15 @@ def test_the_last_day_still_counts_as_ending() -> None:
     assert find_models(hits, TODAY, 20)[0].status is Status.ENDING
 
 
+def test_never_suggests_a_model_that_is_gone() -> None:
+    listed = load_retirements()
+    for model, entry in listed.items():
+        for new in replacements(model):
+            assert re.fullmatch(r"[a-z0-9.-]+", new), (model, new)
+            end = listed[new].date if new in listed else None
+            assert end is None or end > entry.checked or not listed[new].replacement, (model, new)
+
+
 def test_follows_replacements_that_shut_down_themselves() -> None:
     def entry(model: str, replacement: str | None) -> Retirement:
         return Retirement(model=model, provider="openai", source="s", checked=TODAY, replacement=replacement)
@@ -226,6 +236,25 @@ def test_init_can_fill_in_the_two_models(workspace: Path) -> None:
     config = cli.load_config()
     assert (config.baseline.provider, config.baseline.model) == ("openai", "gpt-4o")
     assert (config.candidate.provider, config.candidate.model) == ("anthropic", "claude-haiku-5-5")
+
+
+@pytest.mark.parametrize("old", ["gpt-4o", "gpt-4-0125-preview", "claude-opus-4-1"])
+def test_init_finds_the_new_model_itself(workspace: Path, old: str) -> None:
+    result = runner.invoke(cli.app, ["init", "--from", old])
+    assert result.exit_code == 0, result.output
+    assert cli.load_config().candidate.model == replacements(old)[0]
+
+
+def test_init_names_the_other_choice(workspace: Path) -> None:
+    result = runner.invoke(cli.app, ["init", "--from", "claude-opus-4-5-20251101"])
+    first, second = replacements("claude-opus-4-5-20251101")
+    assert cli.load_config().candidate.model == first
+    assert f"also names {second}" in result.output
+
+
+def test_init_says_which_model_is_still_missing(workspace: Path) -> None:
+    result = runner.invoke(cli.app, ["init", "--from", "gpt-6-luna"])
+    assert "Set the candidate model ID next" in result.output
 
 
 def test_init_refuses_a_model_it_cannot_call(workspace: Path) -> None:

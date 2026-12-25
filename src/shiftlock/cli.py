@@ -21,7 +21,7 @@ from shiftlock.pricing import PriceTable, load_prices
 from shiftlock.providers import create_provider
 from shiftlock.providers.base import Provider
 from shiftlock.report import TITLE_AS_SENT, load_decision, new_run_id, title_with_fix, write_run
-from shiftlock.retirements import load_retirements
+from shiftlock.retirements import load_retirements, replacements
 from shiftlock.runner import run_suite
 from shiftlock.scan import Found, Scan, Status, find_models, provider_for, scan_path
 from shiftlock.security import API_KEY_VARIABLES, configure_logging, ensure_workspace, redact
@@ -137,8 +137,9 @@ def init(
     new: Annotated[str | None, typer.Option("--to", help="The model to switch to.")] = None,
 ) -> None:
     """Create shiftlock.yaml and the private .shiftlock workspace."""
-    if old and not new and (retirement := load_retirements().get(old)):
-        new = retirement.replacement
+    others: list[str] = []
+    if old and not new and (named := replacements(old)):
+        new, *others = named
     template = TEMPLATE
     for placeholder, model in (("replace-with-current-model-id", old), ("replace-with-replacement-model-id", new)):
         if model:
@@ -154,9 +155,13 @@ def init(
         return
     CONFIG_FILE.write_text(template, encoding="utf-8")
     if old and new:
-        typer.echo(f"Created {CONFIG_FILE}: {old} -> {new}. Next: shiftlock import <your logged requests>.jsonl")
+        typer.echo(f"Created {CONFIG_FILE}: {old} -> {new}")
+        for other in others:
+            typer.echo(f"The provider also names {other}. To test that one, make it the candidate in {CONFIG_FILE}.")
+        typer.echo("Next: shiftlock import <your logged requests>.jsonl")
     else:
-        typer.echo(f"Created {CONFIG_FILE}. Set the baseline and candidate model IDs next.")
+        missing = " and ".join(side for side, model in (("baseline", old), ("candidate", new)) if not model)
+        typer.echo(f"Created {CONFIG_FILE}. Set the {missing} model ID next.")
 
 
 @app.command("import")
