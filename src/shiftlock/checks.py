@@ -11,6 +11,7 @@ from shiftlock.domain import CaseResult, CheckResult, Completion, Outcome, Role,
 WHOLE_ANSWERS = {Outcome.COMPLETE, Outcome.REFUSED}
 SILENT_ON_CONTENT = {"answered", "max_latency_ms", "max_cost_usd"}
 READS_THE_TEXT = {"json_valid", "same_label_as_baseline", "contains", "not_contains", "regex"}
+CODE_FENCE = re.compile(r"\s*```\w*\n(.*)\n\s*```\s*", re.DOTALL)
 MAX_LABEL_WORDS = 3
 MAX_LABEL_LENGTH = 40
 
@@ -62,19 +63,19 @@ def evaluate(
     parsed: Any = None
     if completion.outcome is Outcome.TRUNCATED:
         return [("json_valid" if wants_json else "answered", True, False, "the answer was cut off at the token limit")]
-    if wants_json:
+    if wants_json and not completion.tool_calls:
         parsed, error = parse_json(completion.text)
         outcomes.append(("json_valid", True, error is None, error or ""))
+        if case.output_schema is not None:
+            outcomes.append(("schema_match", True, *schema_match(parsed, case.output_schema)))
     else:
         text = (completion.text or "").strip()
         answered = completion.outcome is not Outcome.REFUSED and bool(text or completion.tool_calls)
         problem = "the model refused" if completion.outcome is Outcome.REFUSED else "the answer is empty"
         outcomes.append(("answered", True, answered, "" if answered else problem))
-        if answered and old_labels:
+        if answered and old_labels and not wants_json:
             same = text in old_labels
             outcomes.append(("same_label_as_baseline", False, same, "" if same else "the label changed"))
-    if case.output_schema is not None:
-        outcomes.append(("schema_match", True, *schema_match(parsed, case.output_schema)))
     if case.tools:
         outcomes.append(("tool_calls_valid", True, *tool_calls_valid(case, result)))
         if case.expected_tool_calls is None and baseline is not None and result.role is Role.CANDIDATE:
@@ -90,7 +91,11 @@ def parse_json(text: str | None) -> tuple[Any, str | None]:
     try:
         return json.loads(text or ""), None
     except json.JSONDecodeError as error:
-        return None, f"not JSON: {error.msg} at character {error.pos}"
+        problem = f"not JSON: {error.msg} at character {error.pos}"
+    fenced = CODE_FENCE.fullmatch(text or "")
+    if fenced and parse_json(fenced[1])[1] is None:
+        problem = "not JSON as it stands: a code fence (```) is wrapped around it"
+    return None, problem
 
 
 def schema_match(parsed: Any, schema: dict[str, Any]) -> tuple[bool, str]:
