@@ -40,7 +40,10 @@ def run(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> Run:
             if isinstance(answer, list):
                 number = tries[case.id, model] = tries.get((case.id, model), -1) + 1
                 answer = answer[number]
-            return answer if isinstance(answer, Completion) else completion(str(answer))
+            answer = answer if isinstance(answer, Completion) else completion(str(answer))
+            if answer.output_tokens:  # never more than the smallest limit in these tests
+                answer = answer.model_copy(update={"input_tokens": 10, "output_tokens": 1})
+            return answer
 
         monkeypatch.setattr(compare, "create_provider", lambda name: FakeProvider(reply))
         return invoke("run", "--yes")

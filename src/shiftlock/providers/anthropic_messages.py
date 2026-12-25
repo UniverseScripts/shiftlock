@@ -8,7 +8,7 @@ import anthropic
 from pydantic import SecretStr
 
 from shiftlock.domain import Completion, Outcome, TestCase, ToolCall
-from shiftlock.providers.base import provider_error
+from shiftlock.providers.base import TIMEOUT, provider_error
 
 # SDK 2.x defaults to 2026-10-21, which rejects temperature on every model; replay logs as production sends them.
 API_VERSION = "2023-06-01"
@@ -26,7 +26,7 @@ class AnthropicMessages:
             api_key=api_key.get_secret_value(),
             default_headers=headers,
             max_retries=0,
-            timeout=120,
+            timeout=TIMEOUT,
         )
 
     async def close(self) -> None:

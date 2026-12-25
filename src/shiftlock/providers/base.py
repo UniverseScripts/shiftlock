@@ -1,9 +1,14 @@
 from typing import Protocol
 
+import openai
+
 from shiftlock.domain import Completion, TestCase
 from shiftlock.errors import ProviderError
 from shiftlock.security import redact
 
+# As long as the providers' own SDKs wait: a model that thinks first can need minutes, and an answer that nobody waits
+# for may still be billed. The 10 seconds are for the connection.
+TIMEOUT = openai.Timeout(600, connect=10)
 RETRYABLE_STATUS_CODES = {408, 409, 429, 500, 502, 503, 504, 529}
 
 

@@ -9,7 +9,7 @@ from shiftlock.domain import Outcome
 from shiftlock.providers import unsent_settings
 from shiftlock.providers.anthropic_messages import AnthropicMessages, translate_messages, translate_tool_choice
 from shiftlock.providers.openai_chat import OpenAIChat
-from tests.conftest import LOOKUP_TOOL, SCHEMA, openai_with_fake_api, schema_case, tool_case
+from tests.conftest import LOOKUP_TOOL, SCHEMA, claude_with_fake_api, openai_with_fake_api, schema_case, tool_case
 
 
 class Recorder:
@@ -142,6 +142,16 @@ def test_claude_has_no_json_mode() -> None:
     assert unsent_settings("openai", json_mode) == []
     assert unsent_settings("anthropic", text) == []
     assert unsent_settings("anthropic", schema_case()) == []
+
+
+def test_a_long_answer_may_take_its_time() -> None:
+    """Anthropic's SDK refuses a high token limit without streaming, unless the client has a timeout of its own."""
+    adapter, sent = claude_with_fake_api()
+    case = schema_case().model_copy(update={"max_tokens": 64_000})
+    answer = asyncio.run(adapter.complete(case, "claude-opus-5-6", 1))
+    assert answer.text == "ok" and sent[0]["max_tokens"] == 64_000
+    for client in (adapter._client, OpenAIChat(SecretStr("test"))._client):
+        assert client.timeout.read == 600  # type: ignore[union-attr]
 
 
 @pytest.mark.parametrize("adapter", [OpenAIChat, AnthropicMessages])

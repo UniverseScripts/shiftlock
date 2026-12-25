@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 from collections.abc import Callable, Iterator
@@ -12,6 +13,7 @@ from pydantic import SecretStr
 from shiftlock.config import Config
 from shiftlock.domain import Completion, Outcome, TestCase, ToolCall
 from shiftlock.errors import ProviderError
+from shiftlock.providers.anthropic_messages import AnthropicMessages
 from shiftlock.providers.openai_chat import OpenAIChat
 
 Responder = Callable[[TestCase, str], Completion | ProviderError]
@@ -32,6 +34,7 @@ class FakeProvider:
     async def complete(self, case: TestCase, model: str, max_tokens: int) -> Completion:
         self.calls.append((case.id, model))
         response = self.responder(case, model)
+        await asyncio.sleep(0)  # a real call waits too, and only then can Ctrl+C reach it
         if isinstance(response, ProviderError):
             raise response
         return response
@@ -64,6 +67,23 @@ def openai_with_fake_api(reject: Reject) -> OpenAIChat:
         api_key="test", max_retries=0, http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handle))
     )
     return adapter
+
+
+def claude_with_fake_api() -> tuple[AnthropicMessages, list[dict[str, Any]]]:
+    """The real Claude adapter and SDK over an in-memory API, and the requests that it gets."""
+    sent: list[dict[str, Any]] = []
+
+    def handle(request: httpx2.Request) -> httpx2.Response:
+        sent.append(json.loads(request.content))
+        answer = {"id": "x", "type": "message", "role": "assistant", "model": sent[-1]["model"]}
+        answer |= {"content": [{"type": "text", "text": "ok"}], "stop_reason": "end_turn"}
+        return httpx2.Response(200, json=answer | {"usage": {"input_tokens": 5, "output_tokens": 1}})
+
+    adapter = AnthropicMessages(SecretStr("test"))
+    adapter._client = adapter._client.with_options(
+        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handle))
+    )
+    return adapter, sent
 
 
 def completion(text: str | None = None, tool_calls: list[ToolCall] | None = None, **fields: object) -> Completion:

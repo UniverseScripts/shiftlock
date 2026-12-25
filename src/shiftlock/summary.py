@@ -6,11 +6,13 @@ from typing import Any
 from shiftlock.ai_map import CheckedMap, OnError, Step
 from shiftlock.compare import Plan
 from shiftlock.config import MAP_FILE
+from shiftlock.estimate import UNKNOWN_COST
 from shiftlock.health import MIN_RECORDS, WINDOW, Change, Comparison, Kind
 from shiftlock.report import TITLE_AS_SENT, old_answers, render, title_with_fix
 from shiftlock.retirements import load_retirements
 from shiftlock.scan import Found, Scan, Status
 from shiftlock.security import API_KEY_VARIABLES, clean
+from shiftlock.verdict import name_some
 
 SCAN_HEADINGS = {
     Status.ENDED: "Already shut down (these calls fail)",
@@ -139,9 +141,13 @@ def map_picture(checked: CheckedMap) -> str:
 
 def estimate_summary(plan: Plan) -> str:
     estimate = plan.estimate
-    cost = "unknown (no price data for {})".format(", ".join(estimate.unpriced_models))
-    if estimate.max_cost_usd is not None:
-        cost = f"${estimate.max_cost_usd:.4f}"
+    if estimate.max_cost_usd is not None and estimate.likely_cost_usd is not None:
+        cost = f"${estimate.max_cost_usd:.4f} (likely below ${estimate.likely_cost_usd:.4f})"
+    elif estimate.unpriced_models:
+        cost = "unknown (no price data for {})".format(", ".join(estimate.unpriced_models))
+    else:
+        requests = estimate.unknown_requests
+        cost = f"unknown ({len(requests)} request(s) with {UNKNOWN_COST}: {name_some(requests)})"
     count, model = plan.saved_answers, plan.config.baseline.model
     saved = f"{count} answer(s) from {model} are saved already and cost nothing\n" if count else ""
     return (
@@ -163,8 +169,8 @@ def decision_summary(decision: dict[str, Any], heading: str = "Verdict") -> str:
         lines += [f"{title}: {verdict['decision'].upper()}", *(f"  - {reason}" for reason in verdict["reasons"])]
     if where := old_answers(decision):
         lines.append(where)
-    if decision["cost_cap_reached"]:
-        lines.append("Stopped early: the cost limit was reached, so not every request was tested.")
+    if stopped := decision.get("stopped"):
+        lines.append(f"Stopped early: {stopped}, so not every request was tested.")
     if decision.get("spent_usd") is not None:
         lines.append(f"Cost: at most ${decision['spent_usd']:.4f}")
     return "\n".join(lines)

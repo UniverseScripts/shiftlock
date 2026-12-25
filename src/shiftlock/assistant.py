@@ -11,7 +11,7 @@ from threading import Lock, Thread
 from shiftlock.ai_map import HOW_TO, check_map, load_map
 from shiftlock.compare import Plan, compare, make_plan
 from shiftlock.config import CONFIG_FILE, MAP_FILE, load_config
-from shiftlock.errors import ConfigError, MissingKeyError, RunStoppedError
+from shiftlock.errors import ConfigError, MissingKeyError
 from shiftlock.mcp import Server, Tool
 from shiftlock.report import RUNS, load_decision
 from shiftlock.runner import Progress
@@ -20,6 +20,7 @@ from shiftlock.summary import decision_summary, estimate_summary, map_summary, s
 
 # Codex and the ChatGPT desktop app give up on a tool after 60 seconds: https://learn.chatgpt.com/docs/extend/mcp
 WAIT_SECONDS = 45.0
+SECONDS_TO_FINISH = 10.0
 PLACES_SHOWN = 40
 
 INSTRUCTIONS = (
@@ -63,8 +64,6 @@ class BackgroundCheck:
         if self.running:
             calls = f"{self.progress.done} of {self.plan.estimate.calls} calls"
             return f"Still running: {calls} are done. Call get_check for the result, or stop_check to end it."
-        if isinstance(self.error, RunStoppedError):
-            return str(self.error)
         if isinstance(self.error, MissingKeyError):
             raise MissingKeyError(
                 f"{self.error}\nThe key belongs in this MCP server's settings or in the shell that starts the "
@@ -137,7 +136,13 @@ class Assistant:
         if not (self.check and self.check.running):
             return "No check is running."
         self.check.progress.stop = True
-        return "Stopping. Calls that are already under way still finish; nothing more is sent."
+        return "Stopping. Calls that are already under way still finish; nothing more is sent. Then call get_check."
+
+    def close(self) -> None:
+        """The client has gone. Calls that are already under way get a moment, so that their answers are kept."""
+        if self.check:
+            self.check.progress.stop = True
+            self.check.thread.join(SECONDS_TO_FINISH)
 
     def _plan(self, agreed_usd: float | None = None) -> Plan:
         if not CONFIG_FILE.exists():
@@ -190,12 +195,14 @@ class Assistant:
                 required=("max_cost_usd",),
                 read_only=False,
                 open_world=True,
+                on_cancel=self.stop_check,
             ),
             Tool(
                 "get_check",
                 "Get the result",
                 "Show the verdict of the latest check, or how far a running one is. Free.",
                 self.get_check,
+                on_cancel=self.stop_check,
             ),
             Tool(
                 "stop_check",
@@ -208,4 +215,5 @@ class Assistant:
 
 
 def assistant_server() -> Server:
-    return Server(Assistant().tools(), INSTRUCTIONS)
+    helper = Assistant()
+    return Server(helper.tools(), INSTRUCTIONS, helper.close)

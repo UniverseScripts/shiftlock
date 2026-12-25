@@ -9,8 +9,8 @@ from typer.testing import CliRunner, Result
 from shiftlock import cli, compare
 from shiftlock.answers import ANSWERS, fingerprint
 from shiftlock.config import load_config
-from shiftlock.domain import Completion, Outcome, TestCase
-from shiftlock.errors import ExitCode, MissingKeyError, ProviderError, RunStoppedError
+from shiftlock.domain import Completion, Decision, Outcome, TestCase
+from shiftlock.errors import ExitCode, MissingKeyError, ProviderError
 from shiftlock.runner import Progress
 from shiftlock.suite import load_suite, save_suite
 from tests.conftest import LOOKUP_TOOL, SCHEMA, FakeProvider, completion, tool_call
@@ -235,8 +235,8 @@ def test_a_stopped_run_keeps_the_answers_it_paid_for(models: Models) -> None:
         return completion(GOOD)
 
     models.responder = stop_after_the_first
-    with pytest.raises(RunStoppedError):
-        compare.compare(compare.make_plan(load_config()), progress)
+    result = compare.compare(compare.make_plan(load_config()), progress)
+    assert result.decision is Decision.INCONCLUSIVE and models.asked() == ["base-model"]
     assert len(ANSWERS.read_text(encoding="utf-8").splitlines()) == 1
 
 
@@ -314,7 +314,7 @@ def test_half_an_answer_is_not_saved(models: Models) -> None:
 
 
 def test_save_stops_at_the_cost_limit_and_goes_on_later(models: Models) -> None:
-    Path("shiftlock.yaml").write_text(CONFIG + "max_cost_usd: 0.0088\n", encoding="utf-8")
+    Path("shiftlock.yaml").write_text(CONFIG + "max_cost_usd: 0.0115\n", encoding="utf-8")
     first = invoke("save", "--yes")
     assert first.exit_code == ExitCode.COST_CAP and "the cost limit was reached" in first.output
     asked = len(models.asked())

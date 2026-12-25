@@ -8,11 +8,15 @@ from shiftlock.config import Config
 from shiftlock.domain import CaseResult, Completion, Outcome, Role, Source, TestCase
 from shiftlock.errors import ProviderError
 from shiftlock.estimate import Call, worst_case_cost
-from shiftlock.pricing import PriceTable, cost_usd, find_price
+from shiftlock.pricing import PriceTable, cost_usd, find_price, most_usd
 from shiftlock.providers.base import Provider
 
 MAX_ATTEMPTS = 4
 MAX_BACKOFF_SECONDS = 30.0
+# Turned away before the model started, so there is nothing to pay. Every other failed try may be billed: a provider
+# can finish an answer that shiftlock no longer waits for.
+FREE_FAILURES = {429, 529}
+ROUNDING = 1 + 1e-9  # adding up small amounts must not push the last call over the limit
 
 logger = logging.getLogger(__name__)
 Sleep = Callable[[float], Awaitable[None]]
@@ -22,8 +26,9 @@ Sleep = Callable[[float], Awaitable[None]]
 class RunOutcome:
     results: list[CaseResult] = field(default_factory=list)
     cost_cap_reached: bool = False
-    spent_usd: float | None = None  # at most this much; None if a model has no price
+    spent_usd: float | None = None  # at most this much; None if nobody can tell
     shut_down: str | None = None  # the provider's words, if the old model is gone
+    stopped: str | None = None  # why the run ended before every call was made
 
 
 @dataclass
@@ -36,22 +41,24 @@ class Progress:
 
 
 class Budget:
-    """Reserves the worst-case cost before each call so concurrent calls cannot overshoot the cap."""
+    """Reserves the worst case before each try, so that calls that run side by side can't pass the limit."""
 
     def __init__(self, limit: float | None):
         self.limit = limit
         self.committed = 0.0
         self.reached = False
 
-    def reserve(self, amount: float) -> bool:
-        if self.limit is not None and self.committed + amount > self.limit:
+    def reserve(self, amount: float | None) -> bool:
+        if self.limit is not None and (amount is None or self.committed + amount > self.limit * ROUNDING):
             self.reached = True
             return False
-        self.committed += amount
+        self.committed += amount or 0.0
         return True
 
-    def settle(self, reserved: float, actual: float | None) -> None:
-        self.committed += (reserved if actual is None else actual) - reserved
+    def settle(self, reserved: float | None, actual: float | None) -> None:
+        """Counts what a try did cost instead of what it could have cost, if that is known."""
+        if actual is not None:
+            self.committed += actual - (reserved or 0.0)
 
 
 def case_result(
@@ -80,29 +87,51 @@ async def run_suite(
     progress: Progress | None = None,
     keep: Callable[[TestCase, CaseResult], None] | None = None,
 ) -> RunOutcome:
-    """Make the calls. `keep` gets every answer of the old model as soon as it is there."""
+    """Make the calls. `keep` gets every answer of the old model as soon as it is there.
+
+    Ctrl+C ends a run like `progress.stop`: what was answered until then is paid for, so it is returned.
+    """
     progress = progress or Progress()
     semaphore = asyncio.Semaphore(config.concurrency)
     budget = Budget(config.max_cost_usd)
     outcome = RunOutcome()
 
-    async def run_one(call: Call) -> None:
-        target, is_old = config.target(call.role), call.role is Role.BASELINE
-        async with semaphore:
+    async def answer(call: Call, worst: float | None) -> Completion | None:
+        """One answer in up to four tries. None if the run ended first."""
+        target, provider = config.target(call.role), providers[call.role]
+        for attempt in range(1, MAX_ATTEMPTS + 1):
             if progress.stop:
                 progress.cut_short = True
-                return
-            if is_old and outcome.shut_down:
-                return
-            reserved = worst_case_cost(call, config, prices) or 0.0
-            if not budget.reserve(reserved):
-                return
-            completion = await complete_with_retries(
-                providers[call.role], call.case, target.model, config.max_tokens, sleep
-            )
-            result = case_result(call, completion, config, prices)
-            budget.settle(reserved, result.cost_usd)
-            progress.done += 1
+                return None
+            if (call.role is Role.BASELINE and outcome.shut_down) or not budget.reserve(worst):
+                return None
+            try:
+                completion = await provider.complete(call.case, target.model, config.max_tokens)
+            except ProviderError as error:
+                if error.is_auth_failure:
+                    raise
+                if error.status_code in FREE_FAILURES:
+                    budget.settle(worst, 0.0)
+                if error.retryable and attempt < MAX_ATTEMPTS:
+                    await sleep(min(error.retry_after or 2.0**attempt, MAX_BACKOFF_SECONDS))
+                    continue
+                completion = failure(provider, str(error), error.status_code)
+            except Exception as error:  # one answer of an odd form must not cost the others
+                completion = failure(provider, f"shiftlock can't read this answer ({type(error).__name__})")
+            else:
+                price = find_price(prices, target.provider, target.model)
+                budget.settle(worst, most_usd(price, completion.input_tokens, completion.output_tokens))
+            return completion.model_copy(update={"attempts": attempt})
+        raise AssertionError("unreachable")
+
+    async def run_one(call: Call, worst: float | None) -> None:
+        is_old = call.role is Role.BASELINE
+        async with semaphore:
+            completion = await answer(call, worst)
+        if completion is None:
+            return
+        progress.done += 1
+        result = case_result(call, completion, config, prices)
         logger.info("case %s sample %d %s: %s", call.case.id, call.sample, call.role.value, completion.outcome.value)
         if is_old and is_shut_down(result):
             outcome.shut_down = completion.error
@@ -111,37 +140,26 @@ async def run_suite(
         if is_old and keep:
             keep(call.case, result)
 
+    worst_cases = [worst_case_cost(call, config, prices) for call in calls]
     try:
         async with asyncio.TaskGroup() as group:
-            for call in calls:
-                group.create_task(run_one(call))
+            for call, worst in zip(calls, worst_cases, strict=True):
+                group.create_task(run_one(call, worst))
+    except asyncio.CancelledError:
+        progress.stop, progress.cut_short = True, progress.done < len(calls)
+        if task := asyncio.current_task():
+            task.uncancel()
     except ExceptionGroup as group_error:
         raise group_error.exceptions[0] from None
 
     outcome.cost_cap_reached = budget.reached
-    if all(worst_case_cost(call, config, prices) is not None for call in calls):
+    if None not in worst_cases:
         outcome.spent_usd = budget.committed
+    if progress.cut_short or budget.reached:
+        who = "you stopped it" if progress.cut_short else "the cost limit was reached"
+        outcome.stopped = f"{who} after {progress.done} of {len(calls)} calls"
     return outcome
 
 
-async def complete_with_retries(
-    provider: Provider, case: TestCase, model: str, max_tokens: int, sleep: Sleep
-) -> Completion:
-    for attempt in range(1, MAX_ATTEMPTS + 1):
-        try:
-            completion = await provider.complete(case, model, max_tokens)
-            return completion.model_copy(update={"attempts": attempt})
-        except ProviderError as error:
-            if error.is_auth_failure:
-                raise
-            if not error.retryable or attempt == MAX_ATTEMPTS:
-                return Completion(
-                    api=provider.name,
-                    latency_ms=0,
-                    outcome=Outcome.ERROR,
-                    error=str(error),
-                    status_code=error.status_code,
-                    attempts=attempt,
-                )
-            await sleep(min(error.retry_after or 2.0**attempt, MAX_BACKOFF_SECONDS))
-    raise AssertionError("unreachable")
+def failure(provider: Provider, error: str, status_code: int | None = None) -> Completion:
+    return Completion(api=provider.name, latency_ms=0, outcome=Outcome.ERROR, error=error, status_code=status_code)

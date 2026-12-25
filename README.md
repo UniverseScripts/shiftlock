@@ -92,7 +92,8 @@ env_vars = ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]
   counts.
 - The tools work only in the project you connected. The assistant can't pass them another folder or model.
 - Set your API key in the shell that starts the assistant, and never paste it into the chat.
-- Closing the assistant ends a running check.
+- Interrupting the assistant while it waits for a check stops the check, and so does closing it. `get_check` shows what
+  was tested until then.
 - ChatGPT on the web can't start a program on your computer, so it can't use this.
 
 ## See what depends on a model
@@ -298,12 +299,18 @@ Exit codes:
 
 ## Cost
 
-Customers bring their own keys, so every run spends credit on your provider account.
-- `shiftlock estimate` gives a worst-case figure without calling any API.
-- `max_cost_usd` stops the run before a call could exceed the cap. A failed call counts at its
-  worst-case cost, to stay on the safe side.
-- Prices come from `src/shiftlock/data/prices.yaml`, which is hand-maintained. Each entry needs
-  a source URL and the date it was checked.
+You use your own keys, so every run spends credit on your provider account.
+- **`shiftlock estimate` shows two figures** and calls no API. The likely one takes an average number of tokens for your
+  requests. The worst case takes one token for every byte, and both take every answer at its token limit.
+- **No run costs more than the worst case that you agreed to,** or than `max_cost_usd` in `shiftlock.yaml` if you set
+  it. shiftlock stops before a call that could pass the limit, and judges the answers that it has.
+- **A failed try counts at its worst case,** because a provider may bill an answer that shiftlock no longer waits for.
+  Only a try that was turned away before the model started (HTTP 429 or 529) counts as free.
+- **Pictures** count at the highest number of tokens in the provider's guide. Nobody can tell beforehand what a request
+  with a file, audio, web search or predicted output costs, so a run with one shows "unknown" and can't have a limit.
+- **Ctrl+C stops a run.** You get a verdict on the answers until then, and it says what wasn't tested.
+- **Prices** come from `src/shiftlock/data/prices.yaml`, which is maintained by hand. Every entry has a source and the
+  date when it was checked. Higher rates for long prompts and for writing to a cache are counted, discounts aren't.
 - If a model isn't listed, cost shows as "unknown" rather than being guessed, and a run with a cost limit doesn't
   start. To add a price, write an entry like the ones in that file into your own YAML file and name your file under
   `prices:` in `shiftlock.yaml`.
