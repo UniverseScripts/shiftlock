@@ -113,6 +113,11 @@ def test_skips_dependencies_and_never_opens_env_files(tmp_path: Path) -> None:
     assert (scan.files, scan.env_files) == (2, 2)
 
 
+def test_leaves_out_shiftlocks_own_settings(tmp_path: Path) -> None:
+    (tmp_path / "shiftlock.yaml").write_text("baseline: {provider: openai, model: gpt-4o}\n", encoding="utf-8")
+    assert scan_path(tmp_path).hits == []
+
+
 def test_tells_a_python_environment_from_a_settings_folder(tmp_path: Path) -> None:
     for folder in ("env", "my-python"):
         (tmp_path / folder).mkdir()

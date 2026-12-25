@@ -132,3 +132,9 @@ def test_flat_shape_replays_known_settings_and_names_unknown_keys(tmp_path: Path
 def test_personal_data_in_settings_is_flagged(tmp_path: Path) -> None:
     case = import_openai_jsonl(write_lines(tmp_path / "x.jsonl", [batch_record(user="jane.doe@example.com")])).cases[0]
     assert case.has_personal_data
+
+
+@pytest.mark.parametrize(("name", "count"), [("sample", 4), ("support-bot", 20)])
+def test_the_examples_import_completely(name: str, count: int) -> None:
+    result = import_openai_jsonl(Path(__file__).parents[1] / "examples" / f"{name}.jsonl")
+    assert len(result.cases) == count

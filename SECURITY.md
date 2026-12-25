@@ -13,6 +13,10 @@ on this repository. Do not open a public issue.
   looks like a key.
 - **Prompts and outputs** go only to the providers you configure, using your own keys. Nothing
   is sent anywhere else: there is no telemetry and no update check.
+- **AI assistants** that you connect with `shiftlock mcp` get what shiftlock would print in the terminal:
+  model names, file names, case names, verdicts, costs and the provider's error messages. shiftlock
+  doesn't hand over your prompts or the models' answers. They stay in the report on your computer,
+  which an assistant that may read your project's files can also open.
 - **Local files** under `.shiftlock/` (suites, raw results, reports) contain your prompts. They
   are created owner-only (`0700`/`0600` on POSIX systems), and the directory carries its own
   `.gitignore` so they are not committed by accident. On Windows, rely on your user profile's

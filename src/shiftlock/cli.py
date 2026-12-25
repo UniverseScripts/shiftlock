@@ -1,32 +1,28 @@
-import asyncio
 import json
+import os
 import secrets
+import sys
 import traceback
-from collections.abc import Iterable
 from datetime import date
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated
 
 import typer
 
-from shiftlock.checks import evaluate_all
-from shiftlock.config import CONFIG_FILE, TEMPLATE, Config, load_config
-from shiftlock.domain import CaseResult, CheckResult, Decision, Role, TestCase, Verdict
+from shiftlock.assistant import assistant_server
+from shiftlock.compare import compare, make_plan
+from shiftlock.config import CONFIG_FILE, TEMPLATE, load_config
+from shiftlock.domain import Decision
 from shiftlock.errors import ConfigError, ExitCode, ShiftlockError, SuiteImportError
-from shiftlock.estimate import estimate_run
-from shiftlock.fix import apply_fix_to_suite, suggest_fix
 from shiftlock.importers.openai_jsonl import import_openai_jsonl
-from shiftlock.pricing import PriceTable, load_prices
-from shiftlock.providers import create_provider
-from shiftlock.providers.base import Provider
-from shiftlock.report import TITLE_AS_SENT, load_decision, new_run_id, title_with_fix, write_run
-from shiftlock.retirements import load_retirements, replacements
-from shiftlock.runner import run_suite
-from shiftlock.scan import Found, Scan, Status, find_models, provider_for, scan_path
+from shiftlock.mcp import serve_stdio
+from shiftlock.report import load_decision
+from shiftlock.retirements import replacements
+from shiftlock.scan import find_models, provider_for, scan_path
 from shiftlock.security import API_KEY_VARIABLES, configure_logging, ensure_workspace, redact
-from shiftlock.suite import load_suite, save_suite, untested_settings
-from shiftlock.verdict import decide, rejection_errors
+from shiftlock.suite import save_suite, untested_settings
+from shiftlock.summary import ACT_ON, decision_summary, estimate_summary, scan_summary
 
 app = typer.Typer(
     help="Check whether your own prompts still work before you switch LLM models.",
@@ -82,53 +78,8 @@ def scan(
         }
         typer.echo(json.dumps(report, indent=2))
     else:
-        print_scan(result, models, today, days)
+        typer.echo(scan_summary(result, models, today, days))
     raise typer.Exit(ExitCode.NO_GO if any(item.status in ACT_ON for item in models) else ExitCode.GO)
-
-
-SCAN_HEADINGS = {
-    Status.ENDED: "Already shut down (these calls fail)",
-    Status.REROUTED: "Answered by another model, without an error",
-    Status.ENDING: "Shutting down within {days} days",
-    Status.UNKNOWN: "On another host, which sets its own dates",
-    Status.OK: "No announced shutdown within {days} days",
-}
-ACT_ON = {Status.ENDED, Status.REROUTED, Status.ENDING}
-NAMES_SHOWN = 5
-LIST_IS_OLD_AFTER_DAYS = 60
-
-
-def shorten(names: list[str]) -> str:
-    more = len(names) - NAMES_SHOWN
-    return ", ".join(names[:NAMES_SHOWN]) + (f" and {more} more" if more > 0 else "")
-
-
-def print_scan(result: Scan, models: list[Found], today: date, days: int) -> None:
-    typer.echo(f"Scanned {result.files} file(s): {len(models)} AI model(s) found")
-    for status, heading in SCAN_HEADINGS.items():
-        group = [item for item in models if item.status is status]
-        if group:
-            typer.echo(f"\n{heading.format(days=days)}:")
-        for item in group:
-            when = f"  {item.date}" if item.date else ""
-            left = f" ({item.days_left} days left)" if status is Status.ENDING else ""
-            instead = f"  ->  {item.replacement}" if item.replacement else ""
-            host = f" on {item.provider}" if status is Status.UNKNOWN else ""
-            typer.echo(f"  {item.model}{host}{when}{left}{instead}")
-            typer.echo(f"    {shorten(item.places)}")
-
-    typer.echo("")
-    if result.skipped:
-        typer.echo(f"Skipped (too large or not readable): {shorten(result.skipped)}")
-    if result.env_files:
-        typer.echo(f"Skipped {result.env_files} .env file(s): shiftlock never opens them. Check the model names there.")
-    checked = min(retirement.checked for retirement in load_retirements().values())
-    typer.echo(f"Dates are from the providers' own pages, checked on {checked}.")
-    if (today - checked).days > LIST_IS_OLD_AFTER_DAYS:
-        typer.echo("That is a while ago: newer shutdowns may be missing. Update shiftlock.")
-    to_test = next((item for item in models if item.status in ACT_ON and item.provider in API_KEY_VARIABLES), None)
-    if to_test:
-        typer.echo(f"Next: shiftlock init --from {to_test.model}")
 
 
 @app.command()
@@ -198,21 +149,7 @@ def import_suite(
 @app.command()
 def estimate(config_path: ConfigOption = CONFIG_FILE) -> None:
     """Estimate calls, tokens and worst-case cost without calling any API."""
-    config = load_config(config_path)
-    cases = load_suite(config.suite)
-    if config.fix:
-        apply_fix_to_suite(cases, config.fix)
-    print_estimate(config, cases, load_prices(config.prices))
-
-
-def print_estimate(config: Config, cases: list[TestCase], prices: PriceTable) -> None:
-    result = estimate_run(cases, config, prices)
-    typer.echo(f"{len(cases)} case(s), {result.calls} call(s)")
-    typer.echo(f"~{result.input_tokens:,} input tokens, up to {result.max_output_tokens:,} output tokens")
-    if result.max_cost_usd is None:
-        typer.echo(f"Worst-case cost: unknown (no price data for {', '.join(result.unpriced_models)})")
-    else:
-        typer.echo(f"Worst-case cost: ${result.max_cost_usd:.4f}")
+    typer.echo(estimate_summary(make_plan(load_config(config_path))))
 
 
 @app.command()
@@ -224,98 +161,21 @@ def run(
     ] = "no-go,conditional,inconclusive",
 ) -> None:
     """Run the suite on both models, score the outputs and write a report."""
-    config = load_config(config_path)
-    cases = load_suite(config.suite)
-    fixed_cases = apply_fix_to_suite(cases, config.fix) if config.fix else []
-    prices = load_prices(config.prices)
     failing = {Decision(value.strip()) for value in fail_on.split(",") if value.strip()}
-    unpriced = estimate_run(cases, config, prices).unpriced_models
-    if config.max_cost_usd is not None and unpriced:
-        raise ConfigError(f"max_cost_usd needs prices for {', '.join(unpriced)}; add them under `prices:`")
-
-    print_estimate(config, cases, prices)
+    plan = make_plan(load_config(config_path))
+    plan.require_prices()
+    typer.echo(estimate_summary(plan))
     if not yes and not typer.confirm("Run now? This calls the provider APIs with your keys"):
         raise typer.Exit(ExitCode.GO)
 
-    providers: dict[str, Provider] = {}
-    for target in (config.baseline, config.candidate):
-        providers.setdefault(target.provider, create_provider(target.provider))
-    by_role = {Role.BASELINE: providers[config.baseline.provider], Role.CANDIDATE: providers[config.candidate.provider]}
-
-    if config.fix:
-        candidate = by_role[Role.CANDIDATE_WITH_FIX] = by_role[Role.CANDIDATE]
-        unsent = {name for case in fixed_cases for name in candidate.unsent_settings(case)} & config.fix.set.keys()
-        if unsent:
-            raise ConfigError(f"fix: shiftlock can't send {', '.join(sorted(unsent))} to {config.candidate.provider}")
-
-    outcome = asyncio.run(run_suite(cases, config, by_role, prices))
-    as_sent = [result for result in outcome.results if result.role is not Role.CANDIDATE_WITH_FIX]
-    check_results, verdict = judge(cases, as_sent, config, providers.values())
-    checks_with_fix, verdict_with_fix = None, None
-    if config.fix:
-        checks_with_fix, verdict_with_fix = judge(
-            fixed_cases, with_fix_as_candidate(outcome.results), config, providers.values()
-        )
-        checks_with_fix = [
-            check.model_copy(update={"role": Role.CANDIDATE_WITH_FIX}) if check.role is Role.CANDIDATE else check
-            for check in checks_with_fix
-        ]
-        errors = rejection_errors(with_fix_as_candidate(outcome.results))
-        if suggestion := suggest_fix(config.candidate.model, errors, fixed_cases, config.fix):
-            verdict_with_fix.reasons.append(str(suggestion))
-    elif suggestion := suggest_fix(config.candidate.model, rejection_errors(as_sent), cases):
-        verdict.reasons.append(str(suggestion))
-    directory = write_run(
-        new_run_id(),
-        config,
-        outcome.results,
-        check_results,
-        verdict,
-        outcome.cost_cap_reached,
-        checks_with_fix,
-        verdict_with_fix,
-    )
-
+    result = compare(plan)
     typer.echo("")
-    print_verdicts(load_decision(directory.name)[1], "Verdict")
-    if outcome.cost_cap_reached:
-        typer.echo(f"  - stopped early: max_cost_usd ${config.max_cost_usd} reached")
-    typer.echo(f"Report: {directory / 'report.html'}")
+    typer.echo(decision_summary(load_decision(result.run_id)[1]))
+    typer.echo(f"Report: {result.report}")
 
-    if outcome.cost_cap_reached and verdict.decision is not Decision.NO_GO:
+    if result.cost_cap_reached and result.decision is not Decision.NO_GO:
         raise typer.Exit(ExitCode.COST_CAP)
-    raise typer.Exit(DECISION_EXIT_CODES[verdict.decision] if verdict.decision in failing else ExitCode.GO)
-
-
-def judge(
-    cases: list[TestCase], results: list[CaseResult], config: Config, providers: Iterable[Provider]
-) -> tuple[list[CheckResult], Verdict]:
-    check_results = evaluate_all(cases, results, config.checks)
-    verdict = decide(cases, results, check_results, config.thresholds, config.samples_per_case)
-    verdict.reasons.extend(untested_settings(cases, providers))
-    return check_results, verdict
-
-
-def with_fix_as_candidate(results: list[CaseResult]) -> list[CaseResult]:
-    """The old model's answers next to the retested ones, so the same rules judge both rounds."""
-    return [
-        result.model_copy(update={"role": Role.CANDIDATE}) if result.role is Role.CANDIDATE_WITH_FIX else result
-        for result in results
-        if result.role is not Role.CANDIDATE
-    ]
-
-
-def print_verdicts(decision: dict[str, Any], heading: str) -> None:
-    verdicts = [(heading, decision["verdict"])]
-    if "verdict_with_fix" in decision:
-        verdicts = [
-            (TITLE_AS_SENT, decision["verdict"]),
-            (title_with_fix(decision["fix_summary"]), decision["verdict_with_fix"]),
-        ]
-    for title, verdict in verdicts:
-        typer.echo(f"{title}: {verdict['decision'].upper()}")
-        for reason in verdict["reasons"]:
-            typer.echo(f"  - {reason}")
+    raise typer.Exit(DECISION_EXIT_CODES[result.decision] if result.decision in failing else ExitCode.GO)
 
 
 @app.command()
@@ -325,8 +185,27 @@ def report(run_id: Annotated[str | None, typer.Argument(help="Run ID; defaults t
         found_id, decision = load_decision(run_id)
     except (FileNotFoundError, OSError) as error:
         raise ConfigError(str(error)) from error
-    print_verdicts(decision, f"Run {found_id}")
+    typer.echo(decision_summary(decision, f"Run {found_id}"))
     typer.echo(f"Report: .shiftlock/runs/{found_id}/report.html")
+
+
+@app.command()
+def mcp(
+    project: Annotated[
+        Path,
+        typer.Option(
+            envvar="CLAUDE_PROJECT_DIR",
+            exists=True,
+            file_okay=False,
+            help="Your project's folder, if the assistant starts elsewhere.",
+        ),
+    ] = Path(),
+) -> None:
+    """Let an AI assistant use shiftlock. The assistant starts this command itself."""
+    os.chdir(project)
+    if sys.stdin.isatty():
+        typer.echo('Waiting for an AI assistant. See "Use it from your AI assistant" in the README.', err=True)
+    serve_stdio(assistant_server())
 
 
 def main() -> None:

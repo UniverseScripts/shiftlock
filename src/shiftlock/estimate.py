@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from shiftlock.config import Config
 from shiftlock.domain import TestCase
 from shiftlock.fix import apply_fix
-from shiftlock.pricing import PriceTable, cost_usd, price_key
+from shiftlock.pricing import PriceTable, cost_usd, find_price, price_key
 
 CHARACTERS_PER_TOKEN = 4
 
@@ -23,9 +23,8 @@ def estimate_input_tokens(case: TestCase) -> int:
 
 
 def worst_case_cost(case: TestCase, provider: str, model: str, config: Config, prices: PriceTable) -> float | None:
-    return cost_usd(
-        prices.get(price_key(provider, model)), estimate_input_tokens(case), case.max_tokens or config.max_tokens
-    )
+    price = find_price(prices, provider, model)
+    return cost_usd(price, estimate_input_tokens(case), case.max_tokens or config.max_tokens)
 
 
 def estimate_run(cases: list[TestCase], config: Config, prices: PriceTable) -> Estimate:
@@ -36,7 +35,7 @@ def estimate_run(cases: list[TestCase], config: Config, prices: PriceTable) -> E
         rounds.append((config.candidate, [apply_fix(case, config.fix) for case in cases]))
     for target, requests in rounds:
         key = price_key(target.provider, target.model)
-        if key not in prices and key not in estimate.unpriced_models:
+        if not find_price(prices, target.provider, target.model) and key not in estimate.unpriced_models:
             estimate.unpriced_models.append(key)
         for case in requests:
             estimate.calls += config.samples_per_case

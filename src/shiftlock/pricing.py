@@ -1,3 +1,4 @@
+import re
 from datetime import date
 from importlib.resources import files
 from pathlib import Path
@@ -18,10 +19,17 @@ class Price(BaseModel):
 
 
 PriceTable = dict[str, Price]
+DATE_SUFFIX = re.compile(r"-(\d{4}-\d{2}-\d{2}|\d{8})$")
 
 
 def price_key(provider: str, model: str) -> str:
     return f"{provider}/{model}"
+
+
+def find_price(prices: PriceTable, provider: str, model: str) -> Price | None:
+    """A dated name costs the same as the plain one, unless the table lists it separately."""
+    key = price_key(provider, model)
+    return prices.get(key) or prices.get(DATE_SUFFIX.sub("", key))
 
 
 def load_prices(override: Path | None = None) -> PriceTable:
