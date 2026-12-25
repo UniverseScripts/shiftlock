@@ -73,6 +73,11 @@ def make_private_directory(path: Path) -> Path:
     return path
 
 
+def clean(text: str) -> str:
+    """Text from files can hold control characters that would change what the terminal shows."""
+    return "".join(character if character.isprintable() else "?" for character in text)
+
+
 def write_private_file(path: Path, content: str) -> None:
     make_private_directory(path.parent)
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)

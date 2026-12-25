@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>shiftlock map</title>
+<style>
+  body { font: 14px/1.45 system-ui, sans-serif; margin: 24px auto; max-width: 1180px; padding: 0 16px; color: #13233f; }
+  h1 { font-size: 22px; } ol { list-style: none; margin: 0; padding: 0; }
+  .step { --line: #9aa8b8; --soft: #f5f7fa; margin: 28px 0 44px; display: flex; align-items: center; }
+  .ending { --line: #b97700; --soft: #fff8e1; } .ended { --line: #ac2236; --soft: #ffebee; }
+  .node { box-sizing: border-box; border: 2px solid var(--line); border-radius: 6px; background: #fff; padding: 8px 12px; }
+  .model { background: var(--soft); width: 290px; flex: none; } .model h2 { font-size: 16px; margin: 0 0 4px; }
+  .field { width: 210px; flex: none; } .use { flex: 1; border-width: 1px; }
+  .state { color: var(--line); font-weight: 600; } small { display: block; color: #55637a; overflow-wrap: anywhere; } p { margin: 6px 0 0; }
+  code { font: 600 13px ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+  .branch { position: relative; flex: 1; margin-left: 28px; }
+  .branch::before { content: ""; position: absolute; left: -28px; top: 50%; width: 28px; border-top: 2px solid var(--line); }
+  .branch > li { position: relative; display: flex; align-items: center; padding: 5px 0 5px 28px; }
+  .branch > li::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; border-left: 2px solid var(--line); }
+  .branch > li:first-child::before { top: 50%; } .branch > li:last-child::before { bottom: 50%; }
+  .branch > li::after { content: ""; position: absolute; left: 0; top: 50%; width: 28px; border-top: 2px solid var(--line); }
+  @media (max-width: 760px) {
+    .step, .branch > li { display: block; } .model, .field { width: auto; } .branch { margin-left: 14px; }
+    .branch::before, .branch > li::after { display: none; } .branch > li { padding-left: 14px; } .branch > li::before { top: 0 !important; bottom: 0 !important; }
+  }
+</style>
+</head>
+<body>
+<h1>What depends on your AI models</h1>
+{% for item in steps %}{% set step = item.step %}<section class="step {{ item.state }}">
+<div class="node model"><h2>{{ step.name }}</h2><code>{{ step.model }}</code>
+<small>{{ place(step.call) }}</small>
+{% if item.shutdown %}<p class="state">{{ item.shutdown[0]|upper }}{{ item.shutdown[1:] }}</p>
+{% endif %}<p>If the call fails: {{ item.on_error }}</p></div>
+<ol class="branch">{% for field in step.fields %}
+<li><div class="node field"><code>{{ field.name }}</code>{% if field.saved_as %}<small>saved as {{ field.saved_as }}</small>{% endif %}{% if field.asked_at %}<small>{{ place(field.asked_at, field.name) }}</small>{% endif %}</div>
+{% if field.uses %}<ol class="branch">{% for use in field.uses %}
+<li><div class="node use">{{ use.effect }}<small>{{ place(use.at, field.name) }}</small></div></li>{% endfor %}
+</ol>{% endif %}</li>{% endfor %}
+</ol>
+</section>
+{% endfor %}<p><small>shiftlock checked that these lines exist and hold those words, not whether the explanations are right.</small></p>
+</body>
+</html>

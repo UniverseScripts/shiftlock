@@ -8,14 +8,15 @@ from datetime import date
 from pathlib import Path
 from threading import Lock, Thread
 
+from shiftlock.ai_map import HOW_TO, check_map, load_map
 from shiftlock.compare import Plan, compare, make_plan
-from shiftlock.config import CONFIG_FILE, load_config
+from shiftlock.config import CONFIG_FILE, MAP_FILE, load_config
 from shiftlock.errors import ConfigError, MissingKeyError, RunStoppedError
 from shiftlock.mcp import Server, Tool
 from shiftlock.report import RUNS, load_decision
 from shiftlock.runner import Progress
 from shiftlock.scan import find_models, scan_path
-from shiftlock.summary import decision_summary, estimate_summary, scan_summary
+from shiftlock.summary import decision_summary, estimate_summary, map_summary, scan_summary
 
 # Codex and the ChatGPT desktop app give up on a tool after 60 seconds: https://learn.chatgpt.com/docs/extend/mcp
 WAIT_SECONDS = 45.0
@@ -24,6 +25,7 @@ PLACES_SHOWN = 40
 INSTRUCTIONS = (
     "shiftlock checks whether an app still works when an AI model that it uses is shut down or replaced. "
     "Start with find_retiring_models: it is free and makes no network calls. "
+    "To see what depends on a model, call check_ai_map: it tells you how to write the map, then checks it. "
     "run_check sends the app's own logged requests to the model providers with the user's keys and costs money, so "
     "call estimate_check first, tell the user the worst-case cost and wait until they agree to an amount. "
     "When you report a check, give the verdict first, then what broke, then the change that shiftlock suggests."
@@ -81,19 +83,28 @@ def stored_check(run_id: str | None = None) -> str:
     return f"{models}, checked {when} UTC\n{decision_summary(decision)}\nReport: {report}"
 
 
+def project_folder() -> Path:
+    folder = Path.cwd()
+    if Path.home().is_relative_to(folder) or folder == Path(folder.anchor):
+        raise ConfigError(f"{folder} is not a project. Add --project <folder> to shiftlock's MCP settings.")
+    return folder
+
+
 class Assistant:
     def __init__(self) -> None:
         self.check: BackgroundCheck | None = None
         self._starting = Lock()
 
     def find_retiring_models(self, days: int = 90) -> str:
-        folder = Path.cwd()
-        if Path.home().is_relative_to(folder) or folder == Path(folder.anchor):
-            raise ConfigError(f"{folder} is not a project. Add --project <folder> to shiftlock's MCP settings.")
+        folder = project_folder()
         today = date.today()
         result = scan_path(Path())
         models = find_models(result.hits, today, days)
         return f"In {folder}:\n{scan_summary(result, models, today, days, PLACES_SHOWN)}"
+
+    def check_ai_map(self) -> str:
+        folder = project_folder()
+        return map_summary(check_map(load_map(), folder)) if MAP_FILE.exists() else HOW_TO
 
     def estimate_check(self) -> str:
         plan = self._plan()
@@ -145,6 +156,14 @@ class Assistant:
                 "the code. Free, works offline.",
                 self.find_retiring_models,
                 {"days": {"type": "integer", "minimum": 1, "maximum": 730, "description": "Days ahead. Default 90."}},
+            ),
+            Tool(
+                "check_ai_map",
+                "Map what depends on the models",
+                "Show every step in this project that asks an AI model for something, the fields that come back and "
+                "what depends on each of them. You write the map as shiftlock-map.yaml: call this first to get the "
+                "instructions, then again to have every line checked against the code. Free, works offline.",
+                self.check_ai_map,
             ),
             Tool(
                 "estimate_check",

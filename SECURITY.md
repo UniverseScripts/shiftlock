@@ -23,6 +23,8 @@ on this repository. Do not open a public issue.
   rely on your user profile's permissions.
 - **Your app's saved data**, which `shiftlock health` compares, is only read. Nothing is sent or stored; short values
   from it appear in the terminal.
+- **The map of your AI steps** (`shiftlock-map.yaml`) is written by the coding assistant that you choose. `shiftlock map`
+  only reads your code to check it. It refuses files outside the project folder and never opens `.env` files.
 - **Import** flags cases that look like they contain emails or phone numbers and asks before
   keeping them. This is a simple pattern check, not a guarantee; review your data before
   importing it.

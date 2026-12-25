@@ -10,10 +10,11 @@ from typing import Annotated
 
 import typer
 
+from shiftlock.ai_map import HOW_TO, check_map, load_map
 from shiftlock.answers import ANSWERS, is_answer, logged_answer
 from shiftlock.assistant import assistant_server
 from shiftlock.compare import ask, compare, make_plan, plan_to_save
-from shiftlock.config import CONFIG_FILE, TEMPLATE, load_config
+from shiftlock.config import CONFIG_FILE, MAP_FILE, TEMPLATE, load_config
 from shiftlock.domain import Decision
 from shiftlock.errors import ConfigError, ExitCode, ShiftlockError, SuiteImportError
 from shiftlock.health import compare_records, days_of_change, field_names, is_wanted
@@ -23,9 +24,18 @@ from shiftlock.report import load_decision
 from shiftlock.retirements import replacements
 from shiftlock.saved_data import read_tables
 from shiftlock.scan import find_models, provider_for, scan_path
-from shiftlock.security import API_KEY_VARIABLES, configure_logging, ensure_workspace, redact
+from shiftlock.security import API_KEY_VARIABLES, configure_logging, ensure_workspace, redact, write_private_file
 from shiftlock.suite import save_suite, untested_settings
-from shiftlock.summary import ACT_ON, decision_summary, estimate_summary, health_summary, scan_summary, shorten
+from shiftlock.summary import (
+    ACT_ON,
+    decision_summary,
+    estimate_summary,
+    health_summary,
+    map_picture,
+    map_summary,
+    scan_summary,
+    shorten,
+)
 
 app = typer.Typer(
     help="Check whether your own prompts still work before you switch LLM models.",
@@ -85,6 +95,21 @@ def scan(
     raise typer.Exit(ExitCode.NO_GO if any(item.status in ACT_ON for item in models) else ExitCode.GO)
 
 
+@app.command("map")
+def map_steps() -> None:
+    """Show what depends on your AI models. Your coding assistant writes the map; this checks it against the code."""
+    if not MAP_FILE.exists():
+        typer.echo(f"There is no {MAP_FILE} here yet. Give your coding assistant these instructions:\n\n{HOW_TO}")
+        raise typer.Exit(ExitCode.INCONCLUSIVE)
+    checked = check_map(load_map(), Path())
+    typer.echo(map_summary(checked))
+    if checked.problems:
+        raise typer.Exit(ExitCode.NO_GO)
+    picture = ensure_workspace() / "map.html"
+    write_private_file(picture, map_picture(checked))
+    typer.echo(f"Picture: {picture}")
+
+
 @app.command()
 def health(
     data: Annotated[
@@ -109,6 +134,14 @@ def health(
     for wanted in fields or []:
         if not any(is_wanted(name, [wanted]) for name in names):
             raise ConfigError(f"no field {wanted} in {data}. It has {shorten(sorted(names), 20)}")
+    if not fields and MAP_FILE.exists():
+        on_the_map = load_map().saved_names()
+        fields = [wanted for wanted in on_the_map if any(is_wanted(name, [wanted]) for name in names)]
+        typer.echo(
+            f"Compared only the fields on your map: {', '.join(fields)}\n"
+            if fields
+            else "None of the fields on your map is in this data, so all of them were compared.\n"
+        )
     tables = [table for table in tables if any(is_wanted(name, fields or []) for name in field_names(table))]
     comparisons = {day: [compare_records(table, day, fields or []) for table in tables] for day in days}
     typer.echo(

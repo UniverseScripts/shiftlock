@@ -90,12 +90,14 @@ def write_run(
 
 
 def render_html(decision: dict[str, Any], sections: list[dict[str, Any]]) -> str:
+    return render("report.html.j2", decision=decision, sections=sections, old_answers=old_answers(decision))
+
+
+def render(template: str, **content: Any) -> str:
     environment = Environment(
         loader=PackageLoader("shiftlock", "templates"), autoescape=select_autoescape(default=True)
     )
-    return environment.get_template("report.html.j2").render(
-        decision=decision, sections=sections, old_answers=old_answers(decision)
-    )
+    return environment.get_template(template).render(**content)
 
 
 def unread_pairs(results: list[CaseResult], check_results: list[CheckResult], role: Role) -> list[dict[str, Any]]:
