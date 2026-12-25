@@ -22,11 +22,13 @@ def load_suite(path: Path) -> list[TestCase]:
     if not path.exists():
         raise ConfigError(f"suite {path} not found. Run `shiftlock import` first.")
     try:
-        return [
-            TestCase.model_validate_json(line) for line in path.read_text(encoding="utf-8").split("\n") if line.strip()
-        ]
-    except ValidationError as error:
-        raise ConfigError(f"suite {path} is corrupt: {error.error_count()} invalid records") from error
+        lines = path.read_text(encoding="utf-8").split("\n")
+        cases = [TestCase.model_validate_json(line) for line in lines if line.strip()]
+    except (UnicodeDecodeError, ValidationError):
+        raise ConfigError(f"suite {path} is damaged. Run `shiftlock import` again.") from None
+    if not cases:
+        raise ConfigError(f"suite {path} is empty. Run `shiftlock import` again.")
+    return cases
 
 
 def untested_settings(cases: list[TestCase], providers: Iterable[str] = ()) -> list[str]:

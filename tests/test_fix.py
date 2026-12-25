@@ -132,6 +132,8 @@ def test_setting_a_token_limit_replaces_the_logged_one() -> None:
     [
         {},
         {"set": {"model": "other"}},
+        {"remove": ["functions"]},
+        {"set": {"function_call": "none"}},
         {"set": {"tools": []}},
         {"remove": ["messages"]},
         {"set": {"stream": True}},

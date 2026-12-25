@@ -44,4 +44,5 @@ class OpenAIChat:
             raise provider_error(error.message, error.status_code, error.response.headers.get("retry-after")) from None
         except openai.APIConnectionError as error:
             raise provider_error(str(error), None, None) from None
-        return to_completion(response, latency_ms=round((time.perf_counter() - started) * 1000))
+        latency_ms = round((time.perf_counter() - started) * 1000)
+        return to_completion(response.model_dump(warnings=False), latency_ms)

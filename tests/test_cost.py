@@ -84,7 +84,8 @@ def test_a_picture_counts_by_model_and_not_by_the_length_of_its_address(model: s
 
 def test_claude_adds_a_prompt_for_tools_and_formats() -> None:
     plain = most_input_tokens(ask(), "claude-opus-5-5") or 0
-    for extra in ({"tools": [LOOKUP_TOOL]}, {"output_schema": {"type": "object"}}):
+    old_style = {"settings": {"functions": [LOOKUP_TOOL["function"]]}}
+    for extra in ({"tools": [LOOKUP_TOOL]}, old_style, {"output_schema": {"type": "object"}}):
         size = len(json.dumps(list(extra.values())))
         assert (most_input_tokens(ask(**extra), "claude-opus-5-5") or 0) >= plain + 804 + size - 10
 

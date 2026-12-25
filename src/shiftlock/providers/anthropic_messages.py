@@ -68,7 +68,11 @@ class AnthropicMessages:
             for block in response.content
             if block.type == "tool_use"
         ]
-        outcomes = {"max_tokens": Outcome.TRUNCATED, "refusal": Outcome.REFUSED}
+        outcomes = {
+            "max_tokens": Outcome.TRUNCATED,
+            "refusal": Outcome.REFUSED,
+            "model_context_window_exceeded": Outcome.REFUSED,
+        }
         return Completion(
             api="anthropic.messages",
             text="".join(texts) if texts else None,

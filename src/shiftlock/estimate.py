@@ -99,7 +99,7 @@ def most_input_tokens(case: TestCase, model: str) -> int | None:
     if hides_its_cost(case):
         return None
     text, pictures = request_text(case)
-    hidden = HIDDEN_PROMPT_TOKENS if case.tools or case.output_schema else 0
+    hidden = HIDDEN_PROMPT_TOKENS if case.offered_tools or case.output_schema else 0
     return len(text.encode("utf-8", "replace")) + pictures * tokens_per_picture(model) + hidden
 
 

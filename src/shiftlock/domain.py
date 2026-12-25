@@ -1,7 +1,7 @@
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
 RULE_VERSION = "v1"
 REJECTED_REQUEST_CODES = {400, 422}
@@ -16,7 +16,7 @@ class Role(StrEnum):
 class Outcome(StrEnum):
     COMPLETE = "complete"
     TRUNCATED = "truncated"
-    REFUSED = "refused"
+    REFUSED = "refused"  # by the model, or broken off by the provider, for instance by its content filter
     ERROR = "error"
     MISSING = "missing"  # the old model is shut down and nobody kept its answer
 
@@ -36,13 +36,39 @@ class Decision(StrEnum):
     INCONCLUSIVE = "inconclusive"
 
 
-class ToolCall(BaseModel):
+def whole_characters(value: Any) -> Any:
+    """Half an emoji, which JavaScript's `slice` leaves behind, can be neither stored nor sent.
+
+    OpenAI's tokenizer also puts U+FFFD in its place: https://github.com/openai/tiktoken/blob/main/tiktoken/core.py
+    """
+    if isinstance(value, dict):
+        return {whole_characters(name): whole_characters(item) for name, item in value.items()}
+    if isinstance(value, list):
+        return [whole_characters(item) for item in value]
+    if isinstance(value, str):
+        try:
+            value.encode()
+        except UnicodeEncodeError:
+            return value.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+    return value
+
+
+class Storable(BaseModel):
+    """What comes from a log or an API, and goes into a file."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def only_whole_characters(cls, values: Any) -> Any:
+        return whole_characters(values)
+
+
+class ToolCall(Storable):
     name: str
     arguments: dict[str, Any] | None
     raw_arguments: str
 
 
-class Completion(BaseModel):
+class Completion(Storable):
     api: str
     text: str | None = None
     tool_calls: list[ToolCall] = []
@@ -55,7 +81,7 @@ class Completion(BaseModel):
     attempts: int = 1
 
 
-class TestCase(BaseModel):
+class TestCase(Storable):
     __test__ = False
 
     id: str
@@ -73,9 +99,24 @@ class TestCase(BaseModel):
     """Settings in the log that shiftlock can't send, so the verdict doesn't cover them."""
     logged: Completion | None = None
     """The answer that the app got, from the user's log."""
+    logged_models: list[str] = []
+    """The model's names in the log: what the app asked for, and what the answer says."""
     expected_text: str | None = None
     expected_tool_calls: list[ToolCall] | None = None
     has_personal_data: bool = False
+
+    @property
+    def offered_tools(self) -> list[dict[str, Any]]:
+        """The tools, also those of an older app, which sends them as `functions`."""
+        return self.tools or [{"type": "function", "function": one} for one in self.settings.get("functions") or []]
+
+    @property
+    def wanted_tool(self) -> str | dict[str, Any] | None:
+        """The tool choice, also that of an older app, which sends it as `function_call`."""
+        wanted = self.settings.get("function_call")
+        if self.tool_choice is not None or not isinstance(wanted, dict):
+            return self.tool_choice or wanted
+        return {"type": "function", "function": wanted}
 
 
 class CaseResult(BaseModel):
