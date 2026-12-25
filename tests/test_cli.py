@@ -229,6 +229,13 @@ def test_run_without_a_fix_suggests_the_documented_one(workspace: Path, monkeypa
     assert "set: {reasoning_effort: none}" in result.output
 
 
+def test_run_with_a_fix_that_is_not_enough_suggests_the_rest(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    result = run_with_fix(workspace, monkeypatch, "fix: {set: {verbosity: low}}", candidate="gpt-6-luna")
+    today, with_fix = result.output.split("With your fix")
+    assert "documented fix to try" not in today
+    assert "change it to `fix: {set: {reasoning_effort: none, verbosity: low}}`" in with_fix
+
+
 def test_fix_the_provider_adapter_cannot_send_is_an_error(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(FakeProvider, "unsent_settings", lambda self, case: sorted(case.settings))
     prepare(workspace, monkeypatch)

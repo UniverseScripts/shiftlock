@@ -86,7 +86,7 @@ If the new model rejects your requests, name the change you plan to make in `shi
 ```yaml
 fix:
   set: {reasoning_effort: none}
-  remove: [stop]
+  remove: [max_tokens]
 ```
 
 The next `shiftlock run` gives two verdicts: one for your requests as you send them now, and one with
@@ -97,7 +97,8 @@ the change. shiftlock doesn't edit your code.
   format.
 - Removing `max_tokens` sends the same number as `max_completion_tokens`, because shiftlock always
   sends a limit.
-- For a few rejections we have reproduced, `run` suggests the change the provider documents.
+- For the rejections we have reproduced ourselves, `run` suggests the change the provider documents. The
+  example above is what `gpt-6-luna` needs for typical `gpt-4o` requests.
 
 ## Verdict rules (v1, strict)
 

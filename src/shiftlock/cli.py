@@ -260,7 +260,10 @@ def run(
             check.model_copy(update={"role": Role.CANDIDATE_WITH_FIX}) if check.role is Role.CANDIDATE else check
             for check in checks_with_fix
         ]
-    elif suggestion := suggest_fix(config.candidate.model, rejection_errors(as_sent)):
+        errors = rejection_errors(with_fix_as_candidate(outcome.results))
+        if suggestion := suggest_fix(config.candidate.model, errors, fixed_cases, config.fix):
+            verdict_with_fix.reasons.append(str(suggestion))
+    elif suggestion := suggest_fix(config.candidate.model, rejection_errors(as_sent), cases):
         verdict.reasons.append(str(suggestion))
     directory = write_run(
         new_run_id(),
