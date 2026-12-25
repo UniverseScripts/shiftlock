@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 from typer.testing import CliRunner, Result
 
-from shiftlock import cli
+from shiftlock import cli, compare
 from shiftlock.domain import Completion, TestCase
 from shiftlock.errors import ExitCode, ProviderError
 from shiftlock.providers.base import provider_error
@@ -30,7 +30,7 @@ def answer(case: TestCase, model: str) -> Completion | ProviderError:
 
 def prepare(workspace: Path, monkeypatch: pytest.MonkeyPatch, responder: object = answer) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", FAKE_KEY)
-    monkeypatch.setattr(cli, "create_provider", lambda name: FakeProvider(responder))  # type: ignore[arg-type]
+    monkeypatch.setattr(compare, "create_provider", lambda name: FakeProvider(responder))  # type: ignore[arg-type]
     assert runner.invoke(cli.app, ["init"]).exit_code == 0
     config = Path("shiftlock.yaml").read_text(encoding="utf-8")
     config = config.replace("provider: anthropic", "provider: openai")
@@ -51,6 +51,7 @@ def test_end_to_end_no_go_with_escaped_report(workspace: Path, monkeypatch: pyte
     run_directory = next(Path(".shiftlock/runs").iterdir())
     decision = json.loads((run_directory / "decision.json").read_text(encoding="utf-8"))
     assert decision["verdict"]["regressions"] == ["intent-shipping: json_valid", "intent-shipping: schema_match"]
+    assert decision["spent_usd"] is None and "Cost:" not in result.output  # these models have no price
     html = (run_directory / "report.html").read_text(encoding="utf-8")
     assert "<script>alert(1)</script>" not in html
     assert "&lt;script&gt;" in html
@@ -97,7 +98,7 @@ def test_unexpected_error_is_redacted(
     async def explode(*_: object, **__: object) -> None:
         raise RuntimeError(f"boom Authorization: Bearer {FAKE_KEY}")
 
-    monkeypatch.setattr(cli, "run_suite", explode)
+    monkeypatch.setattr(compare, "run_suite", explode)
     monkeypatch.setattr(sys, "argv", ["shiftlock", "--debug", "run", "--yes"])
     with pytest.raises(SystemExit) as exit_info:
         cli.main()
@@ -138,7 +139,7 @@ def run_against_strict_model(workspace: Path, monkeypatch: pytest.MonkeyPatch, s
         return None
 
     prepare(workspace, monkeypatch)
-    monkeypatch.setattr(cli, "create_provider", lambda name: openai_with_fake_api(reject))
+    monkeypatch.setattr(compare, "create_provider", lambda name: openai_with_fake_api(reject))
     lines = [
         {"custom_id": str(number), "body": {"messages": [{"role": "user", "content": "hi"}], **settings}}
         for number in range(2)
@@ -188,7 +189,7 @@ def run_with_fix(workspace: Path, monkeypatch: pytest.MonkeyPatch, fix: str, can
         return None
 
     prepare(workspace, monkeypatch)
-    monkeypatch.setattr(cli, "create_provider", lambda name: openai_with_fake_api(reject))
+    monkeypatch.setattr(compare, "create_provider", lambda name: openai_with_fake_api(reject))
     lines = [
         {"custom_id": str(number), "body": {"messages": [{"role": "user", "content": "hi"}], "tools": [LOOKUP_TOOL]}}
         for number in range(2)

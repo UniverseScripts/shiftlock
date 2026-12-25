@@ -33,6 +33,7 @@
   <tr><th>Median latency change</th><td>{{ "%+.0f%%"|format(verdict.latency_change * 100) if verdict.latency_change is not none else "n/a" }}</td></tr>
   <tr><th>Provider error rate</th><td>{{ "%.1f%%"|format(verdict.error_rate * 100) }}</td></tr>
   <tr><th>Cost cap reached</th><td>{{ "yes" if decision.cost_cap_reached else "no" }}</td></tr>
+  {% if decision.spent_usd is not none %}<tr><th>Cost, at most</th><td>${{ "%.4f"|format(decision.spent_usd) }}</td></tr>{% endif %}
 </table>
 
 <h3>Candidate failures</h3>

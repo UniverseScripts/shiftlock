@@ -10,6 +10,7 @@ from shiftlock import __version__
 from shiftlock.config import Config
 from shiftlock.domain import CaseResult, CheckResult, Role, Verdict
 from shiftlock.fix import describe
+from shiftlock.runner import RunOutcome
 from shiftlock.security import WORKSPACE, write_private_file
 
 RUNS = WORKSPACE / "runs"
@@ -27,14 +28,13 @@ def new_run_id() -> str:
 def write_run(
     run_id: str,
     config: Config,
-    results: list[CaseResult],
+    outcome: RunOutcome,
     check_results: list[CheckResult],
     verdict: Verdict,
-    cost_cap_reached: bool,
     checks_with_fix: list[CheckResult] | None = None,
     verdict_with_fix: Verdict | None = None,
 ) -> Path:
-    directory = RUNS / run_id
+    directory, results = RUNS / run_id, outcome.results
     decision = {
         "run_id": run_id,
         "shiftlock_version": __version__,
@@ -42,7 +42,8 @@ def write_run(
         "baseline": config.baseline.model_dump(),
         "candidate": config.candidate.model_dump(),
         "samples_per_case": config.samples_per_case,
-        "cost_cap_reached": cost_cap_reached,
+        "cost_cap_reached": outcome.cost_cap_reached,
+        "spent_usd": outcome.spent_usd,
         "verdict": verdict.model_dump(mode="json"),
     }
     sections = [

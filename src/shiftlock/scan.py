@@ -10,6 +10,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
+from shiftlock.config import CONFIG_FILE
 from shiftlock.retirements import final_replacement, find_retirement, load_retirements
 
 CODE = {".py", ".ipynb", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue", ".svelte", ".go", ".rs", ".rb", ".php"}
@@ -17,7 +18,7 @@ MORE_CODE = {".java", ".kt", ".cs", ".swift", ".sh"}
 SETTINGS = {".yaml", ".yml", ".json", ".toml", ".ini", ".cfg", ".conf", ".tf"}
 SUFFIXES = CODE | MORE_CODE | SETTINGS
 ENV_EXAMPLES = {".env.example", ".env.sample", ".env.template"}
-SKIP_FILES = {"package-lock.json", "pnpm-lock.yaml"}
+SKIP_FILES = {"package-lock.json", "pnpm-lock.yaml", CONFIG_FILE.name}  # ours names the old model on purpose
 DEPENDENCIES = {"node_modules", "vendor", "site-packages", ".tox"}
 BUILD_OUTPUT = {"dist", "build", "target", ".next", ".nuxt", "__pycache__", ".mypy_cache"}
 SKIP_DIRS = DEPENDENCIES | BUILD_OUTPUT | {".git", ".hg", ".shiftlock"}

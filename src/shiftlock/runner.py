@@ -8,7 +8,7 @@ from shiftlock.domain import CaseResult, Completion, Outcome, Role, TestCase
 from shiftlock.errors import ProviderError
 from shiftlock.estimate import worst_case_cost
 from shiftlock.fix import apply_fix
-from shiftlock.pricing import PriceTable, cost_usd, price_key
+from shiftlock.pricing import PriceTable, cost_usd, find_price
 from shiftlock.providers.base import Provider
 
 MAX_ATTEMPTS = 4
@@ -22,7 +22,16 @@ Sleep = Callable[[float], Awaitable[None]]
 class RunOutcome:
     results: list[CaseResult]
     cost_cap_reached: bool
-    spent_usd: float
+    spent_usd: float | None  # at most this much; None if a model has no price
+
+
+@dataclass
+class Progress:
+    """How far a run is. Another thread may read it, and set `stop` so that no further call starts."""
+
+    done: int = 0
+    stop: bool = False
+    cut_short: bool = False
 
 
 class Budget:
@@ -50,7 +59,9 @@ async def run_suite(
     providers: dict[Role, Provider],
     prices: PriceTable,
     sleep: Sleep = asyncio.sleep,
+    progress: Progress | None = None,
 ) -> RunOutcome:
+    progress = progress or Progress()
     semaphore = asyncio.Semaphore(config.concurrency)
     budget = Budget(config.max_cost_usd)
     results: list[CaseResult] = []
@@ -58,16 +69,20 @@ async def run_suite(
     async def run_one(case: TestCase, sample: int, role: Role) -> None:
         target = config.baseline if role is Role.BASELINE else config.candidate
         async with semaphore:
+            if progress.stop:
+                progress.cut_short = True
+                return
             reserved = worst_case_cost(case, target.provider, target.model, config, prices) or 0.0
             if not budget.reserve(reserved):
                 return
             completion = await complete_with_retries(providers[role], case, target.model, config.max_tokens, sleep)
             cost = cost_usd(
-                prices.get(price_key(target.provider, target.model)),
+                find_price(prices, target.provider, target.model),
                 completion.input_tokens,
                 completion.output_tokens,
             )
             budget.settle(reserved, cost)
+            progress.done += 1
         results.append(
             CaseResult(
                 case_id=case.id,
@@ -94,7 +109,8 @@ async def run_suite(
         raise group_error.exceptions[0] from None
 
     results.sort(key=lambda result: (result.case_id, result.sample, result.role.value))
-    return RunOutcome(results=results, cost_cap_reached=budget.reached, spent_usd=budget.committed)
+    priced = all(find_price(prices, target.provider, target.model) for target in (config.baseline, config.candidate))
+    return RunOutcome(results, budget.reached, budget.committed if priced else None)
 
 
 async def complete_with_retries(

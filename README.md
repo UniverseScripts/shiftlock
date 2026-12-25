@@ -24,7 +24,8 @@ shiftlock run                    # asks before spending, then prints the verdict
 shiftlock report                 # show the latest verdict again
 ```
 
-`examples/sample.jsonl` holds four synthetic cases you can try it on.
+To try it without your own data, import `examples/support-bot.jsonl` (20 invented requests to a support bot) or
+`examples/sample.jsonl` (four).
 
 ## Find your models
 
@@ -53,6 +54,42 @@ Shutting down within 90 days:
 - It can't see everything. It never opens `.env` files, and it can't know a model name that your code builds
   while it runs. Azure, Bedrock, Vertex and OpenRouter set their own dates, so it lists those models without one.
 - Finding a model works for all three providers. Testing one works for OpenAI and Anthropic.
+
+## Use it from your AI assistant
+
+`shiftlock mcp` lets Claude Code, Codex and the ChatGPT desktop app use shiftlock. Then you can ask "Which of our
+AI models are shutting down?" or "Can we switch safely?". It runs on your computer and opens no network port.
+
+**Claude Code:** run this in your project's folder.
+
+```bash
+claude mcp add shiftlock -- shiftlock mcp
+```
+
+**Codex and the ChatGPT desktop app:** add this to `~/.codex/config.toml`, then restart the app. Codex passes on
+only the variables that you name.
+
+```toml
+[mcp_servers.shiftlock]
+command = "shiftlock"
+args = ["mcp", "--project", "/path/to/your/project"]
+env_vars = ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]
+```
+
+| Tool | What it does | Cost |
+|---|---|---|
+| `find_retiring_models` | Lists your models, their shutdown dates and every place in the code | Free |
+| `estimate_check` | Shows the number of calls and the worst-case cost | Free |
+| `run_check` | Runs the comparison and gives the verdict | Your API credit, up to the amount you agree to |
+| `get_check`, `stop_check` | Shows the result or the progress, or stops a running check | Free |
+
+- A check needs the setup from the quick start: `shiftlock init` and `shiftlock import`.
+- The assistant has to name a cost limit for every check. If `shiftlock.yaml` has a lower `max_cost_usd`, that one
+  counts.
+- The tools work only in the project you connected. The assistant can't pass them another folder or model.
+- Set your API key in the shell that starts the assistant, and never paste it into the chat.
+- Closing the assistant ends a running check.
+- ChatGPT on the web can't start a program on your computer, so it can't use this.
 
 ## Input
 
@@ -129,7 +166,8 @@ Customers bring their own keys, so every run spends credit on your provider acco
   worst-case cost, to stay on the safe side.
 - Prices come from `src/shiftlock/data/prices.yaml`, which is hand-maintained. Each entry needs
   a source URL and the date it was checked.
-- If a model isn't listed, cost shows as "unknown" rather than being guessed. Add prices under
+- If a model isn't listed, cost shows as "unknown" rather than being guessed, and a run with a cost limit doesn't
+  start. To add a price, write an entry like the ones in that file into your own YAML file and name your file under
   `prices:` in `shiftlock.yaml`.
 
 ## Privacy

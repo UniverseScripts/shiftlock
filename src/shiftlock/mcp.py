@@ -1,0 +1,186 @@
+"""The Model Context Protocol over standard input and output, for a server that only offers tools.
+
+Clients of revision 2026-07-28 and later ask `server/discover` and send their version with every request.
+Older clients start with `initialize`. Both are served: https://modelcontextprotocol.io/specification/2026-07-28
+"""
+
+import contextlib
+import io
+import json
+import logging
+import sys
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from threading import Lock, Thread
+from typing import Any, TextIO, cast
+
+import jsonschema
+
+from shiftlock import __version__
+from shiftlock.errors import ShiftlockError
+from shiftlock.security import redact
+
+MODERN_VERSION = "2026-07-28"
+LEGACY_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
+VERSION_KEY = "io.modelcontextprotocol/protocolVersion"
+SERVER_KEY = "io.modelcontextprotocol/serverInfo"
+SERVER = {"name": "shiftlock", "title": "shiftlock", "version": __version__}
+CACHE = {"ttlMs": 3_600_000, "cacheScope": "public"}
+
+PARSE_ERROR = -32700
+INVALID_REQUEST = -32600
+METHOD_NOT_FOUND = -32601
+INVALID_PARAMS = -32602
+UNSUPPORTED_VERSION = -32022
+SECONDS_TO_FINISH = 2.0
+
+logger = logging.getLogger(__name__)
+Message = dict[str, Any]
+
+
+@dataclass(frozen=True)
+class Tool:
+    """`run` gets the arguments by name and returns the text that the assistant reads."""
+
+    name: str
+    title: str
+    description: str
+    run: Callable[..., str]
+    parameters: dict[str, Message] = field(default_factory=dict)
+    required: tuple[str, ...] = ()
+    read_only: bool = True
+    open_world: bool = False
+
+    @property
+    def schema(self) -> Message:
+        schema: Message = {"type": "object", "properties": self.parameters, "additionalProperties": False}
+        return schema | ({"required": list(self.required)} if self.required else {})
+
+    def listing(self) -> Message:
+        return {
+            "name": self.name,
+            "title": self.title,
+            "description": self.description,
+            "inputSchema": self.schema,
+            "annotations": {
+                "readOnlyHint": self.read_only,
+                "destructiveHint": False,
+                "openWorldHint": self.open_world,
+            },
+        }
+
+
+class Server:
+    def __init__(self, tools: list[Tool], instructions: str):
+        self.tools = {tool.name: tool for tool in tools}
+        self.instructions = instructions
+        self.cancelled: set[Any] = set()
+        self._writing = Lock()
+
+    def serve(self, source: TextIO, target: TextIO) -> None:
+        """Answers one message per line until the input ends. A slow tool runs beside this loop and blocks nothing."""
+        calls: list[Thread] = []
+        for line in source:
+            if not line.strip():
+                continue
+            try:
+                message = json.loads(line)
+            except ValueError:
+                self._send(target, failure(None, PARSE_ERROR, "This line is not valid JSON."))
+                continue
+            if isinstance(message, dict) and message.get("method") == "tools/call":
+                calls.append(Thread(target=self._answer_call, args=(message, target), daemon=True))
+                calls[-1].start()
+            elif reply := self.answer(message):
+                self._send(target, reply)
+        deadline = time.monotonic() + SECONDS_TO_FINISH
+        for call in calls:
+            call.join(max(0.0, deadline - time.monotonic()))
+
+    def answer(self, message: Any) -> Message | None:
+        if not isinstance(message, dict) or not isinstance(message.get("method"), str):
+            return failure(None, INVALID_REQUEST, "Expected one JSON-RPC request.")
+        method, params = message["method"], message.get("params")
+        params = params if isinstance(params, dict) else {}
+        if "id" not in message:
+            if method == "notifications/cancelled":
+                self.cancelled.add(params.get("requestId"))
+            return None
+        request_id = message["id"]
+        version = (params.get("_meta") or {}).get(VERSION_KEY, MODERN_VERSION)
+        if version != MODERN_VERSION:
+            supported = {"supported": [MODERN_VERSION], "requested": version}
+            return failure(request_id, UNSUPPORTED_VERSION, "Unsupported protocol version.", supported)
+        if method == "server/discover":
+            return success(
+                request_id,
+                supportedVersions=[MODERN_VERSION],
+                capabilities={"tools": {}},
+                instructions=self.instructions,
+                _meta={SERVER_KEY: SERVER},
+                **CACHE,
+            )
+        if method == "initialize":
+            asked = params.get("protocolVersion")
+            return success(
+                request_id,
+                protocolVersion=asked if asked in LEGACY_VERSIONS else LEGACY_VERSIONS[0],
+                capabilities={"tools": {}},
+                serverInfo=SERVER,
+                instructions=self.instructions,
+            )
+        if method == "ping":
+            return success(request_id)
+        if method == "tools/list":
+            return success(request_id, tools=[tool.listing() for tool in self.tools.values()], **CACHE)
+        if method == "tools/call":
+            return self._call(request_id, params)
+        return failure(request_id, METHOD_NOT_FOUND, f"Unknown method: {method}")
+
+    def _call(self, request_id: Any, params: Message) -> Message:
+        tool = self.tools.get(params.get("name", ""))
+        if tool is None:
+            return failure(request_id, INVALID_PARAMS, f"Unknown tool: {params.get('name')}")
+        arguments = params.get("arguments") or {}
+        failed = True
+        try:
+            jsonschema.validate(arguments, tool.schema)
+            text, failed = tool.run(**arguments), False
+        except jsonschema.ValidationError as error:
+            text = "Wrong arguments: " + ": ".join([*map(str, error.path), error.message])
+        except ShiftlockError as error:
+            text = str(error)
+        except Exception as error:
+            logger.exception("tool %s failed", tool.name)
+            text = f"Unexpected error in shiftlock: {type(error).__name__}: {error}"
+        return success(request_id, content=[{"type": "text", "text": redact(text)}], isError=failed)
+
+    def _answer_call(self, message: Message, target: TextIO) -> None:
+        reply = self.answer(message)
+        if reply and message.get("id") not in self.cancelled:
+            self._send(target, reply)
+
+    def _send(self, target: TextIO, message: Message) -> None:
+        # The client may be gone by the time a slow tool answers.
+        with self._writing, contextlib.suppress(BrokenPipeError, ValueError):
+            target.write(json.dumps(message, ensure_ascii=False) + "\n")
+            target.flush()
+
+
+def success(request_id: Any, **result: Any) -> Message:
+    return {"jsonrpc": "2.0", "id": request_id, "result": {"resultType": "complete"} | result}
+
+
+def failure(request_id: Any, code: int, message: str, data: Message | None = None) -> Message:
+    error: Message = {"code": code, "message": message} | ({"data": data} if data else {})
+    return {"jsonrpc": "2.0", "id": request_id, "error": error}
+
+
+def serve_stdio(server: Server) -> None:
+    source, target = cast(io.TextIOWrapper, sys.stdin), cast(io.TextIOWrapper, sys.stdout)
+    source.reconfigure(encoding="utf-8", errors="replace")
+    target.reconfigure(encoding="utf-8", newline="\n")
+    # Only protocol messages may reach standard output, so a stray print goes to the log.
+    with contextlib.redirect_stdout(sys.stderr):
+        server.serve(source, target)
