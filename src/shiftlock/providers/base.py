@@ -1,16 +1,18 @@
 import re
-from typing import Protocol
-
-import anthropic
-import openai
+from typing import TYPE_CHECKING, Protocol
 
 from shiftlock.domain import Completion, TestCase
 from shiftlock.errors import ProviderError
 from shiftlock.security import redact
 
+if TYPE_CHECKING:  # they take seconds to load, and most commands ask no model
+    import anthropic
+    import openai
+
 # As long as the providers' own SDKs wait: a model that thinks first can need minutes, and an answer that nobody waits
-# for may still be billed. The 10 seconds are for the connection.
-TIMEOUT = openai.Timeout(600, connect=10)
+# for may still be billed.
+SECONDS_TO_ANSWER = 600
+SECONDS_TO_CONNECT = 10
 RETRYABLE_STATUS_CODES = {408, 409, 429, 500, 502, 503, 504, 529}
 # The codes and the words for credit that is used up, a spend limit, or a key that can't be used this way. Anthropic
 # sends the words with HTTP 400, like a mistake in a request, and both send the codes with HTTP 429, like a busy moment.
@@ -31,7 +33,7 @@ class Provider(Protocol):
     async def close(self) -> None: ...
 
 
-def status_error(error: openai.APIStatusError | anthropic.APIStatusError) -> ProviderError:
+def status_error(error: "openai.APIStatusError | anthropic.APIStatusError") -> ProviderError:
     """The provider's own sentence and what it means. OpenAI's library has unpacked the reply, Anthropic's hasn't."""
     reply = error.body if isinstance(error.body, dict) else {}
     reply = reply["error"] if isinstance(reply.get("error"), dict) else reply
@@ -46,7 +48,7 @@ def status_error(error: openai.APIStatusError | anthropic.APIStatusError) -> Pro
     )
 
 
-def connection_error(error: openai.APIConnectionError | anthropic.APIConnectionError) -> ProviderError:
+def connection_error(error: "openai.APIConnectionError | anthropic.APIConnectionError") -> ProviderError:
     reason = str(error.__cause__ or "") or str(error)
     return ProviderError(
         f"no answer from {error.request.url.host}: {redact(reason)[:300]}", status_code=None, retryable=True
