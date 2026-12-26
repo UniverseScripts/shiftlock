@@ -5,7 +5,16 @@ from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 
-from shiftlock.answers import ANSWERS, fingerprint, is_the_logged_model, load_answers, logged_answer, save_answer
+from shiftlock.answers import (
+    ANSWERS,
+    came_from,
+    fingerprint,
+    is_the_logged_model,
+    load_answers,
+    logged_answer,
+    save_answer,
+    stand_ins,
+)
 from shiftlock.checks import SCHEMA_READABLE, accept_usual_cut_offs, check_name, evaluate_all, unread_answers
 from shiftlock.config import Config
 from shiftlock.domain import (
@@ -91,8 +100,13 @@ def make_plan(config: Config, old_is_gone: bool = False) -> Plan:
     cases = load_suite(config.suite)
     fixed_cases = apply_fix_to_suite(cases, config.fix) if config.fix else []
     prices = load_prices(config.prices)
-    answers = load_answers(config.baseline)
-    old = config.baseline
+    old, new = config.baseline, config.candidate
+    answers = load_answers(old)
+    if old.model != new.model:
+        # An answer that a gateway took from the new model would be compared with itself for good.
+        answers = {
+            request: [one for one in given if not came_from(one, new.model)] for request, given in answers.items()
+        }
     # A cost limit needs a price for every call, and nobody publishes one for a model that has ended.
     old_is_gone = old_is_gone or (has_ended(old.model) and find_price(prices, old.provider, old.model) is None)
     calls: list[Call] = []
@@ -236,6 +250,7 @@ def left_out(
             notes.append(
                 f"not tested: your rule {name} for {unknown} of {len(answers)} answers, because their cost is unknown"
             )
+    notes += stand_ins(results)
     return notes + untested_settings(cases, {config.baseline.provider, config.candidate.provider})
 
 

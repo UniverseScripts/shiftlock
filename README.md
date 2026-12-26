@@ -302,14 +302,16 @@ Completions requests on 25 December 2026, one short request per setting and mode
    - A request that the candidate rejects and an answer that it cuts off at your token limit count as failed too.
    - If the old model is gone and left no answer, a failed blocking check counts on its own.
 2. **inconclusive:**
-   - fewer than `min_cases` usable cases (default 20). A case is usable if both models answered it;
+   - fewer than `min_cases` usable cases (default 20). A case is usable if both models answered it. It isn't if the
+     replies name one and the same model: then a gateway or the provider has redirected one of the two names;
    - or more than `max_error_rate` of the calls to one of the two models failed (default 10%);
    - or nothing was compared: no request has a format, tools, or a `contains` or `regex` rule, and no answer is JSON or a
      label. A `not_contains` rule alone isn't enough, because nearly any text passes it.
 3. **conditional:** none of these, but something for you to look at:
    - a value, a label or a tool call is new, or another advisory check fails more often;
    - cost or median latency rose by more than 20%;
-   - a request has no answer from one of the two models, for example because every try ended in a server error;
+   - a request has no answer from one of the two models, for example because every try ended in a server error, or one
+     model answered it for both;
    - a request sets no token limit, and its answer hit the one that shiftlock uses (`max_tokens` in `shiftlock.yaml`).
 4. **go:** none of the above. Every request was compared, except those that never worked: the old model rejected them,
    or always hit your token limit before it had said anything useful. They are only listed. Longer texts are for you to

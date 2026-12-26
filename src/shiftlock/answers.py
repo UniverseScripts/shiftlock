@@ -3,7 +3,7 @@
 import hashlib
 import json
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -86,6 +86,23 @@ def is_the_logged_model(case: TestCase, model: str) -> bool:
 
 def without_date(model: str) -> str:
     return re.sub(r"-(\d{4}-\d\d-\d\d|\d{8}|\d{4}|latest)$", "", model)
+
+
+def came_from(answer: Completion, model: str) -> bool:
+    """Whether the reply names this model. A short name such as "gpt-4o" stands for one with a date."""
+    name = (answer.answered_by or "").rpartition("/")[2]
+    return model.rpartition("/")[2] in {name, without_date(name)}
+
+
+def stand_ins(results: list[CaseResult]) -> list[str]:
+    """Models that answered for another one. No reason against a switch: an Azure deployment has a name of its own."""
+    named = [(one.model, one.completion.answered_by) for one in results if one.completion.answered_by]
+    calls = Counter(model for model, _ in named)
+    return [
+        f"{name} answered {count} of {calls[model]} calls to {model}. A gateway or the provider sent them there"
+        for (model, name), count in sorted(Counter(named).items())
+        if without_date(name.rpartition("/")[2]) != without_date(model.rpartition("/")[2])
+    ]
 
 
 def logged_answer(case: TestCase) -> Completion | None:

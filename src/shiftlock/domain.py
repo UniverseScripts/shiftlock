@@ -79,6 +79,7 @@ class Completion(Storable):
     error: str | None = None
     status_code: int | None = None
     attempts: int = 1
+    answered_by: str | None = None  # the model's name in the reply, which isn't always the one that was asked
 
 
 def is_rejection(answer: Completion) -> bool:
