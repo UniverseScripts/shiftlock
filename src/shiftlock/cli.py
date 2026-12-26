@@ -13,7 +13,7 @@ from typing import Annotated
 import typer
 
 from shiftlock.ai_map import HOW_TO, check_map, load_map
-from shiftlock.answers import ANSWERS, is_answer, logged_answer
+from shiftlock.answers import ANSWERS, is_answer, logged_answer, stand_ins
 from shiftlock.assistant import assistant_server
 from shiftlock.compare import ask, compare, make_plan, plan_to_save
 from shiftlock.config import CONFIG_FILE, MAP_FILE, TEMPLATE, load_config
@@ -294,6 +294,8 @@ def save(
     refused = [result.completion for result in outcome.results if is_rejection(result.completion)]
     left = len(plan.calls) + plan.saved_answers - in_total - len(refused)
     say(f"Saved {in_total - plan.saved_answers} answer(s) from {model} in {ANSWERS}.")
+    for note in stand_ins(outcome.results):
+        say(note)
     if refused:
         say(f"{model} refused {len(refused)} call(s): {refused[0].error}")
     if left:

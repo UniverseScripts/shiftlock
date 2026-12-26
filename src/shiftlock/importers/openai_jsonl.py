@@ -285,6 +285,7 @@ def to_completion(reply: dict[str, Any], latency_ms: int) -> Completion:
         output_tokens=usage.get("completion_tokens"),
         latency_ms=latency_ms,
         outcome=outcome,
+        answered_by=reply["model"] if isinstance(reply.get("model"), str) else None,
     )
 
 

@@ -53,6 +53,8 @@ def decide(
         if any(map(is_reply, new[name]))
         and (name in unanswered or any(answer.outcome in WHOLE_ANSWERS for answer in old[name]))
     }
+    by_one_model = {name: model for name in names if (model := model_behind_both(results_by_case[name]))}
+    usable -= by_one_model.keys()
 
     outcomes: dict[tuple[str, str, Role], list[bool]] = defaultdict(list)
     blocking: dict[tuple[str, str], bool] = {}
@@ -84,8 +86,10 @@ def decide(
     # Cost and time compare the same number of calls on both sides.
     comparable = [
         result
-        for in_case in results_by_case.values()
-        if len(in_case) == 2 * samples_per_case and all(one.completion.outcome in WHOLE_ANSWERS for one in in_case)
+        for name, in_case in results_by_case.items()
+        if name not in by_one_model
+        and len(in_case) == 2 * samples_per_case
+        and all(one.completion.outcome in WHOLE_ANSWERS for one in in_case)
         for result in in_case
     ]
     error_rate, worst = max((error_rate_of(results, role), role) for role in (Role.BASELINE, Role.CANDIDATE))
@@ -111,6 +115,11 @@ def decide(
         reasons.append(
             f"{len(failed_alone)} blocking check(s) failed on the candidate, with no old answer to compare: "
             + name_some(failed_alone)
+        )
+    if by_one_model:
+        reasons.append(
+            f"{len(by_one_model)} of {len(cases)} request(s) were answered by one and the same model for both names "
+            f"({', '.join(sorted(set(by_one_model.values())))}), so they compare nothing"
         )
     if cut_off_by_us:
         reasons.append(
@@ -171,7 +180,7 @@ def decide(
     if failed_calls and error_rate <= thresholds.max_error_rate:
         error = failed_calls[0].completion.error
         reasons.append(f"{len(failed_calls)} of {len(asked)} calls to the candidate failed, e.g. {error}")
-    if nothing_to_lose := sorted(set(names) - usable - rejected - untested):
+    if nothing_to_lose := sorted(set(names) - usable - rejected - untested - by_one_model.keys()):
         reasons.append(
             f"not compared: {len(nothing_to_lose)} of {len(cases)} request(s) that the old model rejected or cut off "
             f"({name_some(nothing_to_lose)})"
@@ -195,6 +204,18 @@ def decide(
 def name_some(failures: list[str]) -> str:
     more = len(failures) - MAX_NAMED_FAILURES
     return ", ".join(failures[:MAX_NAMED_FAILURES]) + (f" and {more} more" if more > 0 else "")
+
+
+def model_behind_both(results: list[CaseResult]) -> str | None:
+    """The one model that answered on both sides, although two different names were asked."""
+    asked = {result.role: (result.provider, result.model) for result in results}
+    if len(set(asked.values())) < 2:
+        return None
+    old, new = (
+        {result.completion.answered_by for result in results if result.role is role and result.completion.answered_by}
+        for role in (Role.BASELINE, Role.CANDIDATE)
+    )
+    return min(old & new, default=None)
 
 
 def answers_by_case(results: list[CaseResult], role: Role) -> dict[str, list[Completion]]:

@@ -68,6 +68,7 @@ class AnthropicMessages:
             output_tokens=response.usage.output_tokens,
             latency_ms=latency_ms,
             outcome=outcomes.get(response.stop_reason or "", Outcome.COMPLETE),
+            answered_by=getattr(response, "model", None),  # a gateway may leave it out
         )
 
 
