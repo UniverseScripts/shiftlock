@@ -1,4 +1,5 @@
 import json
+import os
 import re
 from datetime import date
 from pathlib import Path
@@ -100,7 +101,7 @@ def test_an_openai_name_without_its_date_can_outlive_one_dated_version() -> None
 
 def test_skips_dependencies_and_never_opens_env_files(tmp_path: Path) -> None:
     line = 'MODEL = "gpt-4.1"\n'
-    for name in ("app.py", ".env", ".env.local", "node_modules/x.js", "package-lock.json"):
+    for name in ("app.py", ".env", ".env.local", "prod.env", "node_modules/x.js", "package-lock.json"):
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(line, encoding="utf-8")
@@ -110,7 +111,78 @@ def test_skips_dependencies_and_never_opens_env_files(tmp_path: Path) -> None:
         (".env.example", 1, "gpt-4o"),
         ("app.py", 1, "gpt-4.1"),
     ]
-    assert (scan.files, scan.env_files) == (2, 2)
+    assert (scan.files, scan.env_files) == (2, 3)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "src/main/resources/application.properties",
+        "Dockerfile",
+        "docker/Dockerfile.prod",
+        "Makefile",
+        "app.mts",
+        "lib/ai.ex",
+        "lib/chat.dart",
+        "Main.scala",
+        "prod.tfvars",
+        "index.html",
+        "triage.prompty",
+        "example.env",
+    ],
+)
+def test_reads_every_kind_of_code_and_settings(tmp_path: Path, name: str) -> None:
+    (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / name).write_text("MODEL=gpt-4o\n", encoding="utf-8")
+    assert [hit.path for hit in scan_path(tmp_path).hits] == [name]
+
+
+def test_names_the_types_that_it_did_not_open(workspace: Path) -> None:
+    for name in (
+        "app.py",
+        "README.md",
+        "docs/a.MD",
+        "ai.nix",
+        "a.asm",
+        "LICENSE",
+        "logo.png",
+        "font.woff2",
+        "package-lock.json",
+    ):
+        (workspace / name).parent.mkdir(exist_ok=True)
+        (workspace / name).write_text("gpt-4o", encoding="utf-8")
+    assert scan_path(workspace).other_types == {".md": 2, ".asm": 1, ".nix": 1, "no ending": 1}
+    result = runner.invoke(cli.app, ["scan"])
+    assert "Not opened: 5 files of other types (.md 2, .asm 1, .nix 1, no ending 1)" in result.output
+    report = json.loads(runner.invoke(cli.app, ["scan", "--json"]).output)
+    assert report["other_types"] == {".md": 2, ".asm": 1, ".nix": 1, "no ending": 1}
+
+
+def test_opens_a_single_file_of_any_type(tmp_path: Path) -> None:
+    (tmp_path / "notes.md").write_text("model: gpt-4o", encoding="utf-8")
+    assert [hit.model for hit in scan_path(tmp_path / "notes.md").hits] == ["gpt-4o"]
+
+
+def test_finding_nothing_is_no_all_clear(workspace: Path) -> None:
+    (workspace / "app.py").write_text("print(1)\n", encoding="utf-8")
+    result = runner.invoke(cli.app, ["scan"])
+    assert result.exit_code == ExitCode.GO
+    assert "a name that your code puts together while it runs can't be found" in result.output
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-8-sig"])
+def test_reads_files_that_windows_wrote(tmp_path: Path, encoding: str) -> None:
+    (tmp_path / "app.ps1").write_text('$model = "gpt-4o"\n', encoding=encoding)
+    assert [(hit.line, hit.model) for hit in scan_path(tmp_path).hits] == [(1, "gpt-4o")]
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="named pipes need POSIX")
+def test_a_pipe_does_not_stop_the_scan(tmp_path: Path) -> None:
+    os.mkfifo(tmp_path / "events.json")  # opening it would wait for a writer for ever
+    (tmp_path / "endless.json").symlink_to("/dev/zero")
+    (tmp_path / "app.py").write_text('MODEL = "gpt-4o"\n', encoding="utf-8")
+    scan = scan_path(tmp_path)
+    assert ([hit.path for hit in scan.hits], scan.files) == (["app.py"], 1)
 
 
 def test_leaves_out_shiftlocks_own_settings(tmp_path: Path) -> None:
@@ -139,8 +211,8 @@ def test_sorts_models_by_how_urgent_they_are() -> None:
         "gpt-4o": Status.ENDING,
         "gpt-4-turbo": Status.ENDED,
         "gemini-2.5-flash": Status.REROUTED,
-        "claude-haiku-5-5": Status.OK,
-        "gpt-5.1": Status.OK,  # shuts down on 1 Apr 2027, outside the 90 days
+        "claude-haiku-5-5": Status.NOT_LISTED,
+        "gpt-5.1": Status.LATER,  # shuts down on 1 Apr 2027, outside the 90 days
     }
     assert (found["gpt-4o"].days_left, found["gpt-4o"].replacement) == (20, "gpt-6-luna")
     assert found["gpt-4o"].places == ["app.py:1", "app.py:2"]
@@ -151,7 +223,7 @@ def test_the_last_day_still_counts_as_ending() -> None:
     hits = scan_text("app.py", '"gpt-4o"')
     assert find_models(hits, date(2027, 1, 14), 90)[0].status is Status.ENDING
     assert find_models(hits, date(2027, 1, 15), 90)[0].status is Status.ENDED
-    assert find_models(hits, TODAY, 19)[0].status is Status.OK
+    assert find_models(hits, TODAY, 19)[0].status is Status.LATER
     assert find_models(hits, TODAY, 20)[0].status is Status.ENDING
 
 
@@ -183,6 +255,15 @@ def test_the_shutdown_list_is_complete_enough_to_trust() -> None:
         "claude-sonnet-4-5": "claude-sonnet-5-6",
     }.items():
         assert listed[model].replacement == replacement
+    # Google's page has dropped these three, and Anthropic's page never named the other two.
+    for model in (
+        "gemini-1.5-pro",
+        "gemini-1.5-flash",
+        "gemini-1.5-flash-8b",
+        "claude-opus-4-0",
+        "claude-mythos-preview",
+    ):
+        assert listed[model].date and listed[model].date < TODAY, model
     assert listed["gpt-4o"].date == date(2027, 1, 14)
     assert listed["claude-opus-4-5"].date == date(2027, 1, 22)
     assert listed["gemini-2.5-flash"].rerouted
@@ -203,7 +284,14 @@ def test_scan_command_passes_when_nothing_ends_soon(workspace: Path) -> None:
     (workspace / "app.py").write_text('MODEL = "claude-haiku-5-5"\n', encoding="utf-8")
     result = runner.invoke(cli.app, ["scan"])
     assert result.exit_code == ExitCode.GO, result.output
-    assert "claude-haiku-5-5" in result.output
+    assert "Not on the providers' shutdown lists" in result.output and "  claude-haiku-5-5\n" in result.output
+
+
+def test_scan_says_when_a_later_model_ends_and_how_it_is_listed(workspace: Path) -> None:
+    (workspace / "app.py").write_text('a = "gpt-5.1"\nb = "o1-mini-2024-09-12"\n', encoding="utf-8")
+    result = runner.invoke(cli.app, ["scan"])
+    assert "Shutting down in more than 90 days:\n  gpt-5.1  2027-04-01  ->  gpt-6.2-sol\n" in result.output
+    assert "  o1-mini-2024-09-12  2025-10-27 (listed as o1-mini)" in result.output
 
 
 def test_scan_command_prints_json(workspace: Path) -> None:
@@ -220,6 +308,7 @@ def test_scan_command_prints_json(workspace: Path) -> None:
             "days_left": 20,
             "replacement": "gpt-6-luna",
             "source": "https://developers.openai.com/api/docs/deprecations",
+            "listed_as": "gpt-4o",
         }
     ]
 

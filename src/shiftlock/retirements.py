@@ -10,6 +10,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict
 
 MODEL_ID = re.compile(r"o\d|[a-z0-9.]+(?:-[a-z0-9.]+)+")
+VERSION = re.compile(r"-(?:\d{4}-\d{2}-\d{2}|\d{8}|\d{4}|\d{3}|latest)$")
 
 
 class Retirement(BaseModel):
@@ -27,11 +28,11 @@ class Retirement(BaseModel):
 @cache
 def load_retirements() -> Mapping[str, Retirement]:
     text = files("shiftlock").joinpath("data/retirements.yaml").read_text(encoding="utf-8")
-    return {
-        model: Retirement(
+    entries = [
+        Retirement(
             model=model,
             provider=provider,
-            source=page["source"],
+            source=row.get("source", page["source"]),
             checked=page["checked"],
             date=row.get("date"),
             replacement=row.get("replacement"),
@@ -40,22 +41,39 @@ def load_retirements() -> Mapping[str, Retirement]:
         for provider, page in yaml.safe_load(text).items()
         for row in page["shutdowns"]
         for model in row["models"]
-    }
+    ]
+    # Some models are listed twice, such as for the end of fine-tuning and for the shutdown. The last day counts.
+    return {entry.model: entry for entry in sorted(entries, key=last_day)}
+
+
+def last_day(entry: Retirement) -> dt.date:
+    return entry.date or dt.date.min
+
+
+@cache
+def last_versions() -> Mapping[str, Retirement]:
+    """The entry that ends last, by the name without its date. "text-embedding" alone could be anything."""
+    names = {VERSION.sub("", entry.model): entry for entry in sorted(load_retirements().values(), key=last_day)}
+    return {name: entry for name, entry in names.items() if re.search(r"\d", name)}
 
 
 def find_retirement(model: str) -> Retirement | None:
-    """The entry for this model. Anthropic lists dated IDs; the name without the date is the same model."""
+    """The entry for this model. The pages list some models with their date, some without, and rarely both."""
     listed = load_retirements()
-    if model in listed or not model.startswith("claude-"):
-        return listed.get(model)
-    dated = re.compile(re.escape(model.removesuffix("-latest")) + r"-\d{8}")
-    versions = [entry for name, entry in listed.items() if dated.fullmatch(name)]
-    return max(versions, key=lambda entry: entry.date or dt.date.min, default=None)
+    name = VERSION.sub("", model)
+    is_dated = name != model and not model.endswith("-latest")
+    return listed.get(model) or listed.get(name) or (None if is_dated else last_versions().get(name))
+
+
+def days_left(model: str) -> int | None:
+    """Until the listed shutdown: 0 on the last day, less than 0 afterwards, None without a date."""
+    retirement = find_retirement(model)
+    return (retirement.date - dt.date.today()).days if retirement and retirement.date else None
 
 
 def has_ended(model: str) -> bool:
-    retirement = find_retirement(model)
-    return bool(retirement and retirement.date and retirement.date <= dt.date.today())
+    left = days_left(model)
+    return left is not None and left < 0
 
 
 def model_ids(words: str | None) -> list[str]:

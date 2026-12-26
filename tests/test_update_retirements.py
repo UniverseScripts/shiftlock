@@ -2,6 +2,8 @@ import importlib.util
 from datetime import date
 from pathlib import Path
 
+import pytest
+
 SCRIPT = Path(__file__).parent.parent / "scripts" / "update_retirements.py"
 spec = importlib.util.spec_from_file_location("update_retirements", SCRIPT)
 assert spec and spec.loader
@@ -86,6 +88,60 @@ def test_reads_google_table_with_silent_rerouting() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "**Jan 14, 2027**",
+        "January 14, 2027",
+        "Jan. 14, 2027 (extended)",
+        "2027-01-14",
+        "**Jan 14, 2027** Earliest estimate",
+    ],
+)
+def test_reads_every_way_to_write_a_date(text: str) -> None:
+    assert update.parse_openai(OPENAI.replace("**Jan 14, 2027**", text))[0]["date"] == date(2027, 1, 14)
+
+
+def test_reads_september_with_four_letters() -> None:
+    assert update.parse_openai(OPENAI.replace("**Jan 14, 2027**", "Sept 14, 2027"))[0]["date"] == date(2027, 9, 14)
+
+
+@pytest.mark.parametrize("text", ["January 2027", "Q1 2027", "soon", "Smarch 14, 2027", "Feb 31, 2027"])
+def test_refuses_a_model_whose_date_it_cannot_read(text: str) -> None:
+    with pytest.raises(update.UnreadableRowError) as error:
+        update.parse_openai(OPENAI.replace("**Jan 14, 2027**", text))
+    assert "gpt-4o" in str(error.value) and text in str(error.value)
+    with pytest.raises(update.UnreadableRowError):
+        update.parse_anthropic(ANTHROPIC.replace("January 22, 2027", text))
+    with pytest.raises(update.UnreadableRowError):
+        update.parse_google(GOOGLE.replace("December 15, 2026", text))
+
+
+def test_takes_the_names_that_only_the_library_knows() -> None:
+    dated = ["claude-opus-4-1-20250805", "claude-opus-4-20250514"]
+    page = [{"date": date(2026, 6, 15), "replacement": "claude-opus-5-6", "models": [*dated]}]
+    in_june = ["claude-opus-4-20250514", "claude-opus-4-0", "claude-opus-4-latest"]
+    library = dict.fromkeys(in_june, "June 15th, 2026") | {"claude-x-1": "May 1, 2026"}
+    update.add_from_library(page, library)
+    assert page == [
+        {"date": date(2026, 6, 15), "replacement": "claude-opus-5-6", "models": [*dated, *in_june[1:]]},
+        {"date": date(2026, 5, 1), "source": update.LIBRARY, "models": ["claude-x-1"]},
+    ]
+    with pytest.raises(update.UnreadableRowError):
+        update.add_from_library(page, {"claude-x-2": "soon"})
+
+
+def test_a_model_that_leaves_the_page_is_still_gone() -> None:
+    day = date(2025, 9, 29)
+    old = [{"date": day, "source": "https://x.test", "models": ["a-1", "b-1"]}, {"date": day, "models": ["c-1"]}]
+    new = [{"date": day, "models": ["b-1", "c-1", "d-1"]}]
+    assert update.no_longer_listed(old, new) == [{"date": day, "source": "https://x.test", "models": ["a-1"]}]
+
+
+def test_the_installed_library_still_has_its_list() -> None:
+    assert len(update.DEPRECATED_MODELS) > 15 and "claude-opus-4-0" in update.DEPRECATED_MODELS
+
+
 def test_merges_rows_with_the_same_date_and_replacement() -> None:
     day = date(2027, 1, 6)
     rows = [{"date": day, "replacement": "b-2", "models": [name]} for name in ("a-1", "a-1-hd")]
@@ -93,3 +149,5 @@ def test_merges_rows_with_the_same_date_and_replacement() -> None:
         {"date": day, "replacement": "b-2", "models": ["a-1", "a-1-hd"]},
         {"date": day, "models": ["c-1"]},
     ]
+    other = {"date": day, "source": "https://x.test", "models": ["d-1"]}
+    assert update.merge([{"date": day, "models": ["c-1"]}, other]) == [{"date": day, "models": ["c-1"]}, other]

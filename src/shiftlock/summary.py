@@ -18,8 +18,9 @@ SCAN_HEADINGS = {
     Status.ENDED: "Already shut down (these calls fail)",
     Status.REROUTED: "Answered by another model, without an error",
     Status.ENDING: "Shutting down within {days} days",
+    Status.LATER: "Shutting down in more than {days} days",
     Status.UNKNOWN: "On another host, which sets its own dates",
-    Status.OK: "No announced shutdown within {days} days",
+    Status.NOT_LISTED: "Not on the providers' shutdown lists (a current model, or a name that shiftlock doesn't know)",
 }
 ACT_ON = {Status.ENDED, Status.REROUTED, Status.ENDING}
 ON_THE_MAP = {Status.ENDED: "ended", Status.REROUTED: "ended", Status.ENDING: "ending"}
@@ -45,11 +46,18 @@ def scan_summary(result: Scan, models: list[Found], today: date, days: int, plac
             left = f" ({item.days_left} days left)" if status is Status.ENDING else ""
             instead = f"  ->  {item.replacement}" if item.replacement else ""
             host = f" on {item.provider}" if status is Status.UNKNOWN else ""
-            lines += [f"  {item.model}{host}{when}{left}{instead}", f"    {shorten(item.places, places_shown)}"]
+            listed = f" (listed as {item.listed_as})" if item.listed_as and item.listed_as != item.model else ""
+            lines.append(f"  {item.model}{host}{when}{left}{listed}{instead}")
+            lines.append(f"    {shorten(item.places, places_shown)}")
 
     lines.append("")
+    if not models:
+        lines.append("This is no proof: a name that your code puts together while it runs can't be found.")
     if result.skipped:
         lines.append(f"Skipped (too large or not readable): {shorten(result.skipped)}")
+    if result.other_types:
+        types = [f"{suffix} {number}" for suffix, number in result.other_types.items()]
+        lines.append(f"Not opened: {count(sum(result.other_types.values()), 'file')} of other types ({shorten(types)})")
     if result.env_files:
         lines.append(
             f"Skipped {result.env_files} .env file(s): shiftlock never opens them. Check the model names there."
@@ -114,6 +122,8 @@ def shutdown(model: Found) -> str:
             return f", answered by another model{f' since {model.date}' if model.date else ''}{instead}"
         case Status.ENDING:
             return f", ends on {model.date} ({model.days_left} days left){instead}"
+        case Status.LATER:
+            return f", ends on {model.date}"
         case Status.UNKNOWN:
             return f", on {model.provider}, which sets its own dates"
         case _:

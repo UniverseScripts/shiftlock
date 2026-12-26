@@ -12,7 +12,7 @@ from pydantic import BaseModel, ValidationError
 from shiftlock.config import ModelTarget
 from shiftlock.domain import CaseResult, Completion, Outcome, TestCase, is_rejection
 from shiftlock.errors import ConfigError
-from shiftlock.retirements import has_ended
+from shiftlock.retirements import days_left, has_ended
 from shiftlock.security import WORKSPACE, append_private_line
 
 ANSWERS = WORKSPACE / "answers"  # one file per run, because two runs at the same time would damage a shared one
@@ -101,4 +101,4 @@ def is_shut_down(result: CaseResult) -> bool:
     if result.completion.status_code != 404:
         return False
     error = result.completion.error or ""
-    return "deprecated" in error or "retired" in error or has_ended(result.model)
+    return "deprecated" in error or "retired" in error or has_ended(result.model) or days_left(result.model) == 0
