@@ -122,7 +122,7 @@ def map_steps() -> None:
 @app.command()
 def health(
     data: Annotated[
-        Path, typer.Argument(exists=True, help="What your app saved: a JSON, JSONL or CSV file, or a folder.")
+        Path, typer.Argument(exists=True, help="What your app saved: a JSON, JSONL, CSV or TSV file, or a folder.")
     ],
     since: Annotated[
         datetime | None, typer.Option(formats=["%Y-%m-%d"], help="The day on which the model changed.")
@@ -136,9 +136,7 @@ def health(
 ) -> None:
     """Did an AI step break without an error? Compares your app's saved data before and after a model ended."""
     days = {since.date(): [model] if model else []} if since else days_of_change(model, Path())
-    tables, skipped = read_tables(data, date_field)
-    if not tables:
-        raise ConfigError(f"no dates found in {data}. Name the field that holds them with --date-field")
+    tables, left_out = read_tables(data, date_field)
     names = {name for table in tables for name in field_names(table)}
     for wanted in fields or []:
         if not any(is_wanted(name, [wanted]) for name in names):
@@ -146,20 +144,24 @@ def health(
     if not fields and MAP_FILE.exists():
         on_the_map = load_map().saved_names()
         fields = [wanted for wanted in on_the_map if any(is_wanted(name, [wanted]) for name in names)]
-        typer.echo(
-            f"Compared only the fields on your map: {', '.join(fields)}\n"
-            if fields
-            else "None of the fields on your map is in this data, so all of them were compared.\n"
-        )
+        if fields:
+            typer.echo(f"Compared only the fields on your map: {', '.join(fields)}")
+            if not_saved := [wanted for wanted in on_the_map if wanted not in fields]:
+                typer.echo(f"On your map, but not in this data: {', '.join(not_saved)}")
+        else:
+            typer.echo("None of the fields on your map is in this data, so all of its fields were compared.")
+        typer.echo()
     tables = [table for table in tables if any(is_wanted(name, fields or []) for name in field_names(table))]
     comparisons = {day: [compare_records(table, day, fields or []) for table in tables] for day in days}
     typer.echo(
-        "\n\n".join(health_summary(comparisons[day], models, skipped, bool(fields)) for day, models in days.items())
+        "\n\n".join(health_summary(comparisons[day], models, left_out, bool(fields)) for day, models in days.items())
     )
     everything = [item for group in comparisons.values() for item in group]
     if any(item.alarms for item in everything):
         raise typer.Exit(ExitCode.NO_GO)
-    raise typer.Exit(ExitCode.GO if any(item.enough for item in everything) else ExitCode.INCONCLUSIVE)
+    in_doubt = any(item.unsure or item.too_much_left_out for item in everything)
+    compared = any(item.fields for item in everything)
+    raise typer.Exit(ExitCode.GO if compared and not in_doubt else ExitCode.INCONCLUSIVE)
 
 
 @app.command()

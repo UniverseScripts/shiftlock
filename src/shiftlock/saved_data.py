@@ -1,25 +1,35 @@
-"""Read the records that an app saved in JSON, JSONL or CSV files, each with the day it was saved."""
+"""Read the records that an app saved in JSON, JSONL, CSV or TSV files, each with the day it was saved."""
 
 import csv
 import datetime as dt
 import json
+import math
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from email.utils import parsedate_to_datetime
+from itertools import islice
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 from shiftlock.errors import ConfigError
+from shiftlock.files import encoding_of
 from shiftlock.scan import project_files
 
-SUFFIXES = {".json", ".jsonl", ".ndjson", ".csv"}
-MANY_FILES = 28  # of one type in one folder: one file per record
-FILLERS = {"", "unknown", "n/a", "none", "null", "undefined", "error", "failed"}
+COLUMNS, LINES = {".csv", ".tsv"}, {".jsonl", ".ndjson"}
+SUFFIXES = COLUMNS | LINES | {".json"}
+READABLE = "shiftlock reads JSON, JSONL, CSV and TSV files"
+SEPARATORS = ",;\t|"
+MANY = 28  # files of one type in one folder: one file per record. A shorter list without any date isn't worth a word
+WORDS_FOR_NOTHING = {"unknown", "n/a", "none", "null", "nan", "undefined", "error", "failed"}
 MAX_DEPTH = 4
 ISO_DAY = re.compile(r"(20\d\d)-?(\d\d)-?(\d\d)(?!\d)")
 ANY_DAY = re.compile(r"(?<!\d)(20\d\d)[-_/]?(\d\d)[-_/]?(\d\d)(?!\d)")
+YEAR_FIRST = re.compile(r"(20\d\d)([-/.])(\d{1,2})\2(\d{1,2})(?!\d)")
+YEAR_LAST = re.compile(r"(\d{1,2})([-/.])(\d{1,2})\2(20\d\d)(?!\d)")  # the day or the month comes first
+UNIX_TIME = re.compile(r"\d{10}(\d{3})?(\.\d+)?")
+MAX_DATE = 40  # characters, with the time of the day and the time zone
 MAIL_DATE = re.compile(r"[A-Z][a-z]{2}, \d{1,2} [A-Z][a-z]{2} 20\d\d")
 SECONDS = range(1_400_000_000, 2_200_000_000)  # 2014 to 2039
 # Parts of the names that say when a record was saved, the best first: the day of the run beats the day of an article.
@@ -48,27 +58,57 @@ class Table:
     name: str
     dated_by: str
     rows: list[tuple[dt.date, dict[str, Any]]]
+    undated: int = 0  # records that were left out, because nobody can tell from when they are
+    damaged: int = 0  # records that nobody can read. For a whole file, as many as the other files hold on average
+
+
+def is_blank(value: Any) -> bool:
+    """Nothing at all. Python saves NaN for a missing number."""
+    if isinstance(value, str):
+        return not value.strip()
+    return value is None or value == [] or value == {} or (isinstance(value, float) and math.isnan(value))
 
 
 def is_empty(value: Any) -> bool:
-    return value.strip().lower() in FILLERS if isinstance(value, str) else value is None or value == [] or value == {}
+    """Nothing, or a word that stands for it."""
+    return is_blank(value) or (isinstance(value, str) and value.strip().lower() in WORDS_FOR_NOTHING)
 
 
 def read_tables(path: Path, date_field: str | None = None) -> tuple[list[Table], list[str]]:
-    """The tables with a date, and the files in a folder that could not be read."""
+    """The tables with a date, and what had to be left out."""
     raw: dict[Place, list[Row]] = defaultdict(list)
-    skipped = []
+    damaged = Counter[str]()
+    left_out = []
     for files, group in group_files(path).items():
         one_file_per_day = len({day for _, day in group}) > 1
+        unreadable = 0
         for file, day in group:
+            name = file.name if file == path else file.relative_to(path).as_posix()
             try:
-                collect(parse(file), (files, ""), day if one_file_per_day else None, None, raw)
-            except (ValueError, csv.Error, OSError) as error:
+                content, bad_lines = parse(file)
+                collect(content, (files, ""), day if one_file_per_day else None, None, raw)
+            except (ValueError, csv.Error, OSError, RecursionError) as error:
                 if file == path:
-                    raise ConfigError(f"can't read {file}: {error}") from error
-                skipped.append(file.relative_to(path).as_posix())
+                    hint = "" if file.suffix.lower() in SUFFIXES else f". {READABLE}"
+                    raise ConfigError(f"can't read {file}: {error}{hint}") from error
+                left_out.append(f"{name} (not readable)")
+                unreadable += 1
+                continue
+            if bad_lines:
+                damaged[files] += len(bad_lines)
+                which = f"line {bad_lines[0]} of {name}"
+                if len(bad_lines) > 1:
+                    which = f"{len(bad_lines)} lines of {name}, such as line {bad_lines[0]}"
+                left_out.append(f"{which} (not readable)")
+        if unreadable < len(group):
+            damaged[files] += round(unreadable * len(raw[files, ""]) / (len(group) - unreadable))
 
-    named = {place: find_date_field(rows) for place, rows in raw.items()}
+    everything = [row for rows in raw.values() for row in rows]
+    for rows in raw.values():
+        write_dates_like_iso(rows, date_field)
+    if date_field and not any(parse_day(row.fields.get(date_field)) for row in everything):
+        raise ConfigError(why_no_dates(path, everything, date_field))
+    named = {place: find_date_field(rows) for place, rows in raw.items() if rows}
 
     def when(row: Row) -> tuple[dt.date | None, str]:
         """The day of a record, and where it comes from."""
@@ -84,11 +124,47 @@ def read_tables(path: Path, date_field: str | None = None) -> tuple[list[Table],
         return (parse_day(row.fields.get(name)), f"`{name}`") if name else (None, "")
 
     tables = []
-    for place, rows in raw.items():
+    for place in named:
+        files, name = place
+        rows = raw[place]
         dated = [(day, source, row.fields) for row in rows for day, source in [when(row)] if day]
         if dated:
-            tables.append(Table(*place, dated[0][1], [(day, fields) for day, _, fields in dated]))
-    return tables, skipped
+            records = [(day, fields) for day, _, fields in dated]
+            missing = 0 if name else damaged[files]
+            tables.append(Table(files, name, dated[0][1], records, len(rows) - len(dated), missing))
+        elif len(rows) >= MANY and (rows[0].parent is None or len(raw[rows[0].parent.place]) == 1):
+            shown = " ".join(filter(None, place)) or "the file itself"
+            left_out.append(f"{shown} ({len(rows)} records without a date)")
+    if not tables:
+        raise ConfigError(why_no_dates(path, everything, date_field))
+    return tables, left_out
+
+
+def why_no_dates(path: Path, rows: list[Row], date_field: str | None) -> str:
+    values: dict[str, list[Any]] = defaultdict(list)
+    for row in rows:
+        for name, value in row.fields.items():
+            if not is_empty(value):
+                values[name].append(value)
+    names = {name for row in rows for name in row.fields}
+    if not names:
+        return f"no records found in {path}. {READABLE}"
+    if date_field and date_field not in names:
+        return f"no field {date_field} in {path}. It has {', '.join(sorted(names)[:20])}"
+    if date_field and date_field not in values:
+        return f"`{date_field}` is empty in every record of {path}"
+    dates = date_field or min((name for name in values if is_named_like_a_date(name)), key=rank, default=None)
+    if dates is None:
+        return f"no dates found in {path}. Name the field that holds them with --date-field"
+    example = next((value for value in values[dates] if parse_day(value) is None), None)
+    if example is None:
+        found = f"`{dates}` holds a date in only {len(values[dates])} of {len(rows)} records"
+        return f"{found}. If that is the day on which they were saved, name it with --date-field"
+    shown = json.dumps(example, ensure_ascii=False)[: MAX_DATE + 2]
+    if isinstance(example, str) and YEAR_LAST.match(example.strip()):
+        return f"`{dates}` can be read in two ways, such as {shown}: which is the month? Save it like 2026-12-25"
+    known = "2026-12-25, 12/25/2026, 25.12.2026 or Unix time"
+    return f"shiftlock can't read every date in `{dates}`, such as {shown}. It knows {known}"
 
 
 def group_files(path: Path) -> dict[str, list[tuple[Path, dt.date | None]]]:
@@ -110,20 +186,55 @@ def group_files(path: Path) -> dict[str, list[tuple[Path, dt.date | None]]]:
             undated[name.with_name(f"*{file.suffix}").as_posix()].append(file)
     for pattern, files in undated.items():
         for file in files:
-            groups[pattern if len(files) >= MANY_FILES else file.relative_to(path).as_posix()].append((file, None))
+            groups[pattern if len(files) >= MANY else file.relative_to(path).as_posix()].append((file, None))
     return groups
 
 
-def parse(file: Path) -> Any:
+def parse(file: Path) -> tuple[Any, list[int]]:
+    """What the file holds, and the numbers of the lines that nobody can read."""
+    # An odd byte, such as an umlaut from Excel, changes nothing here: only equal and empty values count.
+    with file.open(encoding=encoding_of(file), errors="replace", newline="") as opened:
+        if file.suffix.lower() in COLUMNS:
+            return read_columns(opened), []
+        if file.suffix.lower() in LINES:
+            return read_lines(opened)
+        return json.load(opened), []
+
+
+def read_columns(opened: TextIO) -> list[dict[str, Any]]:
+    """Excel writes semicolons where the comma is the decimal sign, so the file itself has to tell the separator."""
     csv.field_size_limit(100_000_000)  # the default refuses long texts
-    with file.open(encoding="utf-8-sig", newline="") as opened:
-        match file.suffix.lower():
-            case ".csv":
-                return list(csv.DictReader(opened))
-            case ".jsonl" | ".ndjson":
-                return [json.loads(line) for line in opened if line.strip()]
-            case _:
-                return json.load(opened)
+
+    def lines(separator: str) -> Iterator[list[str]]:
+        opened.seek(0)
+        return (row for row in csv.reader(opened, delimiter=separator) if row)
+
+    def fits(separator: str) -> tuple[bool, int]:
+        """The right one gives every line the same number of columns. If none does, the most columns count."""
+        columns = [len(row) for row in islice(lines(separator), 10)] or [0]
+        return columns[0] > 1 and len(set(columns)) == 1, columns[0]
+
+    separator = max(SEPARATORS, key=fits)
+    names, seen = [], Counter[str]()
+    for name in next(lines(separator), []):
+        seen[name] += 1
+        names.append(name if seen[name] == 1 else f"{name} ({seen[name]})")
+    return list(csv.DictReader(opened, names, restkey="(more columns)", delimiter=separator))
+
+
+def read_lines(opened: TextIO) -> tuple[list[Any], list[int]]:
+    """One record per line. An app that is still writing leaves half a line at the end."""
+    records, damaged, first = [], [], ""
+    for number, line in enumerate(opened, start=1):
+        if line.strip():
+            try:
+                records.append(json.loads(line))
+            except (ValueError, RecursionError) as error:
+                first = first or f"line {number}: {getattr(error, 'msg', error)}"
+                damaged.append(number)
+    if damaged and not records:
+        raise ValueError(first)
+    return records, damaged
 
 
 def collect(value: Any, place: Place, day: dt.date | None, parent: Row | None, raw: dict[Place, list[Row]]) -> None:
@@ -163,6 +274,30 @@ def flatten(record: dict[str, Any], prefix: str = "", depth: int = 1) -> Iterato
             yield f"{prefix}{name}", value
 
 
+def write_dates_like_iso(rows: Iterable[Row], date_field: str | None) -> None:
+    """25.12.2026 and 12/25/2026 become 2026-12-25. Unix time in a CSV file becomes a number, as in a JSON file."""
+    to_decide: dict[str, list[tuple[Row, re.Match[str]]]] = defaultdict(list)
+    for row in rows:
+        for name, value in row.fields.items():
+            text = value.strip() if isinstance(value, str) else ""
+            if not text[:1].isdigit() or len(text) > MAX_DATE:
+                continue
+            if found := YEAR_FIRST.match(text):
+                row.fields[name] = f"{found[1]}-{found[3]:0>2}-{found[4]:0>2}{text[found.end() :]}"
+            elif found := YEAR_LAST.match(text):
+                to_decide[name].append((row, found))
+            elif UNIX_TIME.fullmatch(text) and (name == date_field or is_named_like_a_date(name)):
+                row.fields[name] = float(text)
+    for name, column in to_decide.items():
+        first, second = (max(int(found[part]) for _, found in column) for part in (1, 3))
+        dots = column[0][1][2] == "."  # then the day comes first, everywhere in the world
+        if not dots and (first > 12) == (second > 12):
+            continue  # nobody can tell the day from the month
+        day, month = (1, 3) if dots or first > 12 else (3, 1)
+        for row, found in column:
+            row.fields[name] = f"{found[4]}-{found[month]:0>2}-{found[day]:0>2}{found.string[found.end() :]}"
+
+
 def find_date_field(rows: list[Row]) -> str | None:
     """The field that holds a date in nearly every record. With several, the one whose name fits best."""
     filled, dated = Counter[str](), Counter[str]()
@@ -170,13 +305,17 @@ def find_date_field(rows: list[Row]) -> str | None:
         for name, value in row.fields.items():
             if not is_empty(value):
                 filled[name] += 1
-                dated[name] += (isinstance(value, str) or rank(name) < len(WHEN)) and parse_day(value) is not None
+                dated[name] += (isinstance(value, str) or is_named_like_a_date(name)) and parse_day(value) is not None
     candidates = [name for name in filled if dated[name] >= 0.9 * filled[name] and filled[name] >= 0.8 * len(rows)]
     return min(candidates, key=rank, default=None)
 
 
 def rank(name: str) -> int:
     return next((place for place, part in enumerate(WHEN) if part in name.lower()), len(WHEN))
+
+
+def is_named_like_a_date(name: str) -> bool:
+    return rank(name) < len(WHEN)
 
 
 def parse_day(value: Any) -> dt.date | None:
@@ -188,7 +327,7 @@ def parse_day(value: Any) -> dt.date | None:
                 return parsedate_to_datetime(value).date()
             except ValueError:
                 return None
-    elif isinstance(value, int | float) and not isinstance(value, bool):
+    elif isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value):
         seconds = int(value) // (1000 if value > SECONDS.stop else 1)
         if seconds in SECONDS:
             return dt.datetime.fromtimestamp(seconds, dt.UTC).date()
