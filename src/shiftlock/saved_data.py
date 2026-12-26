@@ -108,7 +108,7 @@ def read_tables(path: Path, date_field: str | None = None) -> tuple[list[Table],
         write_dates_like_iso(rows, date_field)
     if date_field and not any(parse_day(row.fields.get(date_field)) for row in everything):
         raise ConfigError(why_no_dates(path, everything, date_field))
-    named = {place: find_date_field(rows) for place, rows in raw.items() if rows}
+    named = {place: find_date_field(rows) for place, rows in raw.items()}
 
     def when(row: Row) -> tuple[dt.date | None, str]:
         """The day of a record, and where it comes from."""
@@ -124,16 +124,14 @@ def read_tables(path: Path, date_field: str | None = None) -> tuple[list[Table],
         return (parse_day(row.fields.get(name)), f"`{name}`") if name else (None, "")
 
     tables = []
-    for place in named:
-        files, name = place
-        rows = raw[place]
+    for (files, name), rows in raw.items():
         dated = [(day, source, row.fields) for row in rows for day, source in [when(row)] if day]
         if dated:
             records = [(day, fields) for day, _, fields in dated]
             missing = 0 if name else damaged[files]
             tables.append(Table(files, name, dated[0][1], records, len(rows) - len(dated), missing))
-        elif len(rows) >= MANY and (rows[0].parent is None or len(raw[rows[0].parent.place]) == 1):
-            shown = " ".join(filter(None, place)) or "the file itself"
+        elif len(rows) >= MANY:
+            shown = " ".join(filter(None, (files, name))) or "the file itself"
             left_out.append(f"{shown} ({len(rows)} records without a date)")
     if not tables:
         raise ConfigError(why_no_dates(path, everything, date_field))

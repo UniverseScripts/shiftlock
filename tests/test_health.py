@@ -61,10 +61,11 @@ def test_a_field_that_goes_empty_is_found(nothing: object, said: str) -> None:
     assert "label" not in result.output
 
 
-def test_several_words_for_nothing_count_together() -> None:
-    result = check(saved(good, lambda number: good(number) | {"summary": [None, "unknown", "unknown", ""][number % 4]}))
+@pytest.mark.parametrize("word", ["unknown", "nan", "failed"])
+def test_several_ways_to_say_nothing_count_together(word: str) -> None:
+    result = check(saved(good, lambda number: good(number) | {"summary": [None, word, word, ""][number % 4]}))
     assert result.exit_code == ExitCode.NO_GO, result.output
-    assert 'summary: empty in 0% -> 100%, such as "unknown"' in result.output
+    assert f'summary: empty in 0% -> 100%, such as "{word}"' in result.output
 
 
 def test_a_field_that_disappears_is_found() -> None:
@@ -408,7 +409,7 @@ def test_dates_in_a_field_named_after_a_date_are_left_out(name: str, old: object
 
 
 @pytest.mark.parametrize("name", ["week_summary", "tip_of_the_day", "time_horizon"])
-@pytest.mark.parametrize("new", ["Sorry, I can't help with that.", "short", True])
+@pytest.mark.parametrize("new", ["Sorry, I can't help with that.", "short", "---", True])
 def test_a_name_alone_makes_no_date(name: str, new: object) -> None:
     records = saved(
         lambda number: {name: f"A text number {number} of its own, longer than any date"}, lambda _: {name: new}
@@ -416,6 +417,12 @@ def test_a_name_alone_makes_no_date(name: str, new: object) -> None:
     for arguments in ((), ("--field", name)):
         result = check(records, "--since", str(CHANGE), *arguments)
         assert result.exit_code == ExitCode.NO_GO and f"{name}: " in result.output, result.output
+
+
+def test_a_date_that_can_be_read_in_two_ways_is_still_a_date() -> None:
+    records = saved(lambda number: {"due": f"{number % 12 + 1:02}/12/2026"}, lambda number: {"due": "10/12/2023"})
+    result = check(records)
+    assert result.exit_code == ExitCode.GO and "due" not in result.output, result.output
 
 
 def test_a_named_field_that_holds_dates_gets_no_all_clear() -> None:
@@ -436,6 +443,27 @@ def test_a_change_in_few_records_is_shown_as_unsure(records: int, empty: int) ->
     assert "Nothing else went empty or took over" in result.output
 
 
+def test_an_unsure_change_in_one_of_several_files_is_shown() -> None:
+    Path("data").mkdir()
+    few = saved(good, lambda number: good(number) | ({"summary": ""} if number < 8 else {}), days=14)
+    for name, records in {"many": saved(good, good), "few": few}.items():
+        Path(f"data/{name}.json").write_text(json.dumps(records), encoding="utf-8")
+    result = health("data", "--since", str(CHANGE))
+    assert result.exit_code == ExitCode.INCONCLUSIVE, result.output
+    assert "Too few records to be sure: summary (empty in 0% -> 57%)" in result.output
+    assert "Nothing went empty or took over in many.json (40 before, 40 after)" in result.output
+
+
+def test_a_file_that_ended_before_that_day_does_not_change_the_answer() -> None:
+    Path("data").mkdir()
+    records = saved(good, good)
+    Path("data/now.json").write_text(json.dumps(records), encoding="utf-8")
+    Path("data/old.json").write_text(json.dumps(records[:40]), encoding="utf-8")
+    result = health("data", "--since", str(CHANGE))
+    assert result.exit_code == ExitCode.GO and "no all-clear" not in result.output, result.output
+    assert "Fewer than 14 records on one side: old.json (40 before, 0 after)" in result.output
+
+
 def test_a_takeover_in_few_records_is_shown_as_unsure() -> None:
     def topic(number: int) -> dict[str, Any]:
         others = number < -9 or 0 <= number < 12
@@ -444,6 +472,21 @@ def test_a_takeover_in_few_records_is_shown_as_unsure() -> None:
     result = check(saved(topic, topic, days=14))
     assert result.exit_code == ExitCode.INCONCLUSIVE, result.output
     assert 'Too few records to be sure: topic ("other" in 36% -> 86%)' in result.output
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        (["good", "bad"], ["Good", "Bad"]),  # labels in another form
+        ([f"Text {number}" for number in range(14)], ["Nothing new today.", "No news today."]),  # texts that repeat
+    ],
+)
+def test_half_of_a_few_records_is_neither_an_alarm_nor_a_shift(old: list[str], new: list[str]) -> None:
+    def text(number: int) -> dict[str, Any]:
+        return {"mood": new[number % len(new)] if 0 <= number < 8 else old[number % len(old)]}
+
+    result = check(saved(text, text, days=14))
+    assert result.exit_code == ExitCode.GO and "mood" not in result.output, result.output
 
 
 def test_a_small_change_in_few_records_is_not_shown() -> None:
@@ -461,7 +504,8 @@ def test_a_job_that_saves_once_a_week_can_be_compared() -> None:
     assert "14 records in the 98 days before and 14 in the 92 days after, by `created_at`" in result.output
     result = check(weekly(40, 9))
     assert result.exit_code == ExitCode.INCONCLUSIVE, result.output
-    assert "9 record(s) since then and 14 before" in result.output
+    assert "Before and after 2026-10-23:\n9 record(s) since then and 14 before" in result.output
+    assert "Nothing was saved since then, after 14 record(s) in the 98 days before" in check(weekly(40, 0)).output
 
 
 def test_records_from_more_than_a_year_ago_are_no_comparison() -> None:

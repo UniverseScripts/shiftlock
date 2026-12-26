@@ -182,7 +182,7 @@ This example uses invented support tickets:
 
 ```text
 $ shiftlock health tickets.json
-Around 2026-12-11, the day on which gpt-5-mini ended:
+The 60 days before and after 2026-12-11, the day on which gpt-5-mini ended:
 
 116 records before and 30 after, by `created_at`
   category: "other" in 24% -> 100%
@@ -192,15 +192,21 @@ A new version of your app can do this too. Look at a few records from before and
 If your model doesn't write that field, name the ones it writes with --field, or let your coding assistant map them: shiftlock map
 ```
 
-- **The data:** a JSON, JSONL or CSV file, or a folder of them, such as an export from your database. Each record needs
-  a date, or each file a date in its name. It takes at least 14 records from before that day and 14 from after it.
+- **The data:** a JSON, JSONL, CSV or TSV file, or a folder of them, such as an export from your database. Each record
+  needs a date, or each file a date in its name. Dates can look like 2026-12-25, 12/25/2026 or 25.12.2026, or be Unix
+  time. Records without a date and lines that can't be read are left out, and shiftlock says how many.
+- **The time:** the 60 days before that day and the 60 days after it, or up to a year if your app saves only now and then.
+  Each side needs at least 14 records.
 - **The day** comes from the models in your code and in `shiftlock.yaml` that have been shut down. You can also name the
-  old model (`--model gpt-5-mini`) or the day of any other change (`--since 2026-12-11`).
+  old model (`--model gpt-5-mini`) or the day of any other change (`--since 2026-12-11`). For a model on another host, such
+  as Azure, name the day: these hosts set their own dates.
 - **The fields:** if the folder has a [map](#see-what-depends-on-a-model), only the fields on it are compared. You can also
   name them, such as `--field category --field summary`. Otherwise every field is compared, and one that has nothing to
-  do with your model can cause a false alarm.
+  do with your model can cause a false alarm. In a field that holds dates, only missing ones are noticed.
 - **An alarm** (exit code 1) means that a field went empty, one value took over, or nearly all labels or texts are new or
-  repeat. Smaller changes are shown without an alarm (0). 3 means too few records.
+  repeat. Words such as "unknown", "none" and "failed" count as empty. Smaller changes, from 30 points on, are shown
+  without an alarm (0).
+- **No answer** (exit code 3) means that nobody can tell: too few records, or too many that had to be left out.
 - **What it can't tell you:** whether the texts are still good, and whether the model or a new version of your app
   caused the change.
 

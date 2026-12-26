@@ -50,6 +50,11 @@ def test_a_file_from_excel_starts_with_a_byte_order_mark() -> None:
     assert result.exit_code == ExitCode.NO_GO and "by `created`" in result.output, result.output
 
 
+def test_an_empty_first_line_is_skipped() -> None:
+    Path("a.csv").write_text("\n\n" + table(";"), encoding="utf-8")
+    assert "20 records before and 20 after" in health("a.csv").output
+
+
 def test_a_comma_in_a_column_name_is_no_separator() -> None:
     text = table(";").replace("topic", '"topic, short"')
     Path("a.csv").write_text(text, encoding="utf-8")
@@ -110,12 +115,15 @@ def test_dots_say_that_the_day_comes_first() -> None:
     assert "6 record(s) since then and 34 before" in health("a.csv").output  # 11 and 12 December, 1 to 10 December
 
 
-def test_a_date_that_can_be_read_in_two_ways_is_not_guessed() -> None:
-    days = [dt.date(2026, 12, 1 + number % 12) for number in range(40)]
-    Path("a.csv").write_text(table(",", lambda day: f"{day:%d/%m/%Y}", days), encoding="utf-8")
+@pytest.mark.parametrize("last", [12, 28])
+def test_a_date_that_can_be_read_in_two_ways_is_not_guessed(last: int) -> None:
+    """Days up to the 12th, or a file that holds both ways."""
+    days = [dt.date(2026, 12, 1 + number % last) for number in range(40)]
+    rows = table(",", lambda day: f"{day:%d/%m/%Y}" if day.day <= 20 else f"{day:%m/%d/%Y}", days)
+    Path("a.csv").write_text(rows, encoding="utf-8")
     result = health("a.csv")
     assert isinstance(result.exception, ConfigError), result.output
-    assert "`created`" in str(result.exception) and '"01/12/2026"' in str(result.exception)
+    assert '`created` can be read in two ways, such as "01/12/2026"' in str(result.exception)
 
 
 @pytest.mark.parametrize("arguments", [(), ("--date-field", "created")])
@@ -134,11 +142,10 @@ def test_a_date_field_that_is_not_there_is_an_error() -> None:
 
 
 def test_a_number_in_a_csv_file_is_only_a_date_if_its_name_says_so() -> None:
-    rows = [f"{1_766_000_000 + number * 90_000},{day},{summary(day)}" for number, day in enumerate(DAYS)]
-    Path("a.csv").write_text("\n".join(["chat,created,summary", *rows]), encoding="utf-8")
-    assert "by `created`" in health("a.csv").output
-    Path("a.csv").write_text("\n".join(["chat,day,summary", *rows]).replace("2026-", "26-"), encoding="utf-8")
-    assert "`chat`" not in str(health("a.csv").exception)
+    rows = [f"{1_766_000_000 + number * (day < CHANGE)},{day}" for number, day in enumerate(DAYS)]
+    Path("a.csv").write_text("\n".join(["chat,created", *rows]), encoding="utf-8")
+    result = health("a.csv")
+    assert "by `created`" in result.output and 'chat: "1766000000" in 5% -> 100%' in result.output, result.output
 
 
 def test_a_day_without_leading_zeros_is_read() -> None:
@@ -181,6 +188,35 @@ def test_a_few_records_without_a_date_are_only_mentioned() -> None:
     Path("a.json").write_text(json.dumps([*records, {"created": "", "summary": "x"}]), encoding="utf-8")
     result = health("a.json")
     assert result.exit_code == ExitCode.GO and "1 record(s) have no date" in result.output, result.output
+
+
+def test_missing_dates_are_mentioned_if_there_are_too_few_records() -> None:
+    records = [{"created": str(day), "summary": "x"} for day in DAYS[10:25]] + [{"created": None, "summary": ""}] * 50
+    Path("a.json").write_text(json.dumps(records), encoding="utf-8")
+    result = health("a.json", "--date-field", "created")
+    assert result.exit_code == ExitCode.INCONCLUSIVE and "5 record(s) since then and 10 before" in result.output
+    assert "50 record(s) have no date, so they were left out." in result.output
+
+
+def test_missing_dates_are_mentioned_for_each_file() -> None:
+    Path("data").mkdir()
+    records: list[dict[str, object]] = [{"created": str(day), "summary": f"Text {day.toordinal()}"} for day in DAYS]
+    Path("data/a.json").write_text(json.dumps([*records, {"created": None, "summary": "x"}]), encoding="utf-8")
+    Path("data/b.json").write_text(json.dumps(records), encoding="utf-8")
+    result = health("data")
+    assert result.exit_code == ExitCode.GO, result.output
+    assert "a.json (20 before, 20 after, 1 without a date), b.json (20 before, 20 after)" in result.output
+    Path("data/a.json").write_text(json.dumps(records + [{"created": None, "summary": ""}] * 9), encoding="utf-8")
+    result = health("data")
+    assert result.exit_code == ExitCode.INCONCLUSIVE and "This is no all-clear" in result.output, result.output
+
+
+def test_records_with_nothing_to_compare_get_no_all_clear() -> None:
+    records = [{"created": str(day), "due": str(day), "summary": None} for day in DAYS]
+    Path("a.json").write_text(json.dumps(records), encoding="utf-8")
+    result = health("a.json")
+    assert result.exit_code == ExitCode.INCONCLUSIVE, result.output
+    assert "Nothing to compare: every field is empty or holds a date." in result.output
 
 
 def test_a_list_without_any_date_is_mentioned() -> None:
@@ -228,7 +264,7 @@ def test_many_unreadable_lines_are_no_all_clear() -> None:
     assert "20 lines of a.jsonl, such as line 41 (not readable)" in result.output
 
 
-@pytest.mark.parametrize(("broken", "code"), [(3, ExitCode.GO), (12, ExitCode.INCONCLUSIVE)])
+@pytest.mark.parametrize(("broken", "code"), [(5, ExitCode.GO), (7, ExitCode.INCONCLUSIVE)])
 def test_files_that_are_not_readable_count_like_the_others(broken: int, code: ExitCode) -> None:
     """One file per day with two records each. The job that writes them stops halfway."""
     Path("runs").mkdir()
@@ -238,7 +274,7 @@ def test_files_that_are_not_readable_count_like_the_others(broken: int, code: Ex
     result = health("runs")
     assert result.exit_code == code, result.output
     assert f"40 records before and {40 - 2 * broken} after" in result.output
-    assert f"runs/{DAYS[-1]}.json (not readable)".removeprefix("runs/") in result.output or "more" in result.output
+    assert f"Left out: {DAYS[-broken]}.json (not readable)" in result.output
 
 
 def test_a_file_without_one_readable_line_is_an_error() -> None:
@@ -251,6 +287,19 @@ def test_a_file_that_can_not_be_read_is_an_error_and_no_crash(name: str, text: s
     Path(name).write_text(text * times, encoding="utf-8")
     result = health(name)
     assert isinstance(result.exception, ConfigError) and name in str(result.exception)
+    assert ("JSON, JSONL, CSV and TSV" in str(result.exception)) == (name != "a.json")
+
+
+def test_a_file_in_an_old_encoding_is_read() -> None:
+    Path("a.csv").write_bytes(table(";").replace("refund", "Rückgabe").encode("cp1252"))
+    result = health("a.csv")
+    assert result.exit_code == ExitCode.NO_GO and "summary: empty in 0% -> 100%" in result.output, result.output
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-8-sig"])
+def test_a_file_from_windows_powershell_is_read(encoding: str) -> None:
+    Path("a.jsonl").write_text("\n".join(lines()), encoding=encoding)
+    assert "20 records before and 20 after" in health("a.jsonl").output
 
 
 def test_a_folder_without_data_says_what_can_be_read() -> None:
