@@ -265,7 +265,7 @@ def test_a_model_that_only_tests_or_examples_name_is_not_a_missing_step(path: st
 
 
 @pytest.mark.parametrize(
-    ("days", "words", "state"), [(-3, "shut down on", "ended"), (20, "20 days left", "ending"), (300, "", "ok")]
+    ("days", "words", "state"), [(-3, "shut down on", "ended"), (20, "20 days left", "ending"), (300, "ends on", "ok")]
 )
 def test_the_shutdown_of_the_model_shows(days: int, words: str, state: str, monkeypatch: pytest.MonkeyPatch) -> None:
     today = dt.date.today()
@@ -276,6 +276,13 @@ def test_the_shutdown_of_the_model_shows(days: int, words: str, state: str, monk
     result = show(triage_map())
     assert words in result.output, result.output
     assert f'<section class="step {state}">' in Path(".shiftlock/map.html").read_text(encoding="utf-8")
+
+
+def test_a_model_that_only_the_map_names_shows_its_shutdown_too() -> None:
+    Path("app/config.py").write_text("MODEL = read_setting()\n", encoding="utf-8")
+    content = with_place("model_at", "app/config.py:1 MODEL")
+    content["steps"][0]["model"] = "gpt-4-turbo"
+    assert "gpt-4-turbo (app/config.py:1), shut down on 2026-10-23" in show(content).output
 
 
 def test_a_model_on_another_host_has_its_own_dates() -> None:

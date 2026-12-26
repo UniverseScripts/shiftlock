@@ -96,6 +96,7 @@ def scan(
             "files": result.files,
             "env_files": result.env_files,
             "skipped": result.skipped,
+            "other_types": result.other_types,
             "models": [item.to_json() for item in models],
         }
         typer.echo(json.dumps(report, indent=2))

@@ -54,8 +54,13 @@ Shutting down within 90 days:
 - Dates and replacements come from the providers' own pages ([OpenAI](https://developers.openai.com/api/docs/deprecations),
   [Anthropic](https://platform.claude.com/docs/en/about-claude/model-deprecations),
   [Google](https://ai.google.dev/gemini-api/docs/deprecations)). The output says when they were last checked.
-- It can't see everything. It never opens `.env` files, and it can't know a model name that your code builds
-  while it runs. Azure, Bedrock, Vertex and OpenRouter set their own dates, so it lists those models without one.
+- It finds names in quotes and in settings, and the constants of the Go, Java, Kotlin and Ruby libraries, such as
+  `ChatModel.GPT_4O`.
+- Azure, Bedrock, Vertex, OpenRouter and other hosts set their own dates, so it lists those models without one. It
+  knows the host by the model's name (`azure/gpt-4o`), the setting (`AZURE_OPENAI_DEPLOYMENT`) or the call
+  (`AzureChatOpenAI(...)`). If your code names the host somewhere else, you see the provider's own date.
+- It can't see everything. It opens code and settings files and says which other types it left closed, such as
+  documents and data. It never opens `.env` files, and it can't know a model name that your code builds while it runs.
 - Finding a model works for all three providers. Testing one works for OpenAI and Anthropic.
 
 ## Use it from your AI assistant

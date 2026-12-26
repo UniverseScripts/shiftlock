@@ -15,7 +15,7 @@ from shiftlock.config import CONFIG_FILE, load_config
 from shiftlock.errors import ConfigError
 from shiftlock.retirements import find_retirement
 from shiftlock.saved_data import ANY_DAY, MAX_DATE, YEAR_LAST, Table, is_blank, is_empty
-from shiftlock.scan import OTHER_HOSTS, scan_path
+from shiftlock.scan import PROVIDERS, scan_path
 
 WINDOW = dt.timedelta(days=60)
 LONGEST = dt.timedelta(days=365)  # for jobs that save so rarely that 60 days hold too few records
@@ -98,7 +98,7 @@ class Comparison:
 def days_of_change(model: str | None, folder: Path) -> dict[dt.date, list[str]]:
     """The past shutdown days of the named model, or else of the models in the code and in shiftlock.yaml."""
     hits = [] if model else scan_path(folder).hits
-    names = {model} if model else {hit.model for hit in hits if hit.provider not in OTHER_HOSTS}
+    names = {model} if model else {hit.model for hit in hits if hit.provider in PROVIDERS}
     if not model and (folder / CONFIG_FILE).exists():
         names.add(load_config(folder / CONFIG_FILE).baseline.model)
     days: dict[dt.date, list[str]] = {}

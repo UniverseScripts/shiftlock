@@ -14,7 +14,7 @@ from typing import Annotated, Any, Literal
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from shiftlock.config import MAP_FILE, load_yaml
-from shiftlock.scan import ENV_EXAMPLES, Found, Hit, find_models, scan_path
+from shiftlock.scan import ENV_EXAMPLES, Found, Hit, find_models, provider_for, scan_path
 from shiftlock.security import clean
 
 DAYS_AHEAD = 90
@@ -196,7 +196,7 @@ def check_map(ai_map: AiMap, folder: Path) -> CheckedMap:
         place = f"{step.model_at.path}:{line}"
         same_name = [item for item in in_code if item.model == name]
         same_place = [item for item in same_name if place in item.places]
-        written = find_models([Hit(step.model_at.path, line, name, "")], today, DAYS_AHEAD)
+        written = find_models([Hit(step.model_at.path, line, name, provider_for(name))], today, DAYS_AHEAD)
         models.append((same_place or same_name or written)[0])
     on_the_map = {item.model for item in models}
     in_app = [
