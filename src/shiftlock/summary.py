@@ -183,39 +183,19 @@ def decision_summary(decision: dict[str, Any], heading: str = "Verdict") -> str:
     return "\n".join(lines)
 
 
-def health_summary(comparisons: list[Comparison], models: list[str], skipped: list[str], chosen: bool) -> str:
+def health_summary(comparisons: list[Comparison], models: list[str], left_out: list[str], chosen: bool) -> str:
     """What changed in the saved records around one day."""
-    since = comparisons[0].since
-    because = f", the day on which {' and '.join(models)} ended" if models else ""
-    lines = [f"Around {since}{because}:"]
     compared = [item for item in comparisons if item.enough]
-    quiet = [item for item in compared if not (item.alarms or item.switches or item.shifts or item.new_fields)]
-    if len(comparisons) == 1:
-        quiet = []
+    usual = bool(compared) and all(item.days_before == item.days_after == WINDOW.days for item in compared)
+    because = f", the day on which {' and '.join(models)} ended" if models else ""
+    before = f"The {WINDOW.days} days before" if usual else "Before"
+    lines = [f"{before} and after {comparisons[0].since}{because}:"]
+    quiet = [item for item in compared if item.is_quiet] if len(comparisons) > 1 else []
     for item in compared:
-        if item in quiet:
-            continue
-        title = clean(" ".join(filter(None, (item.table.files, item.table.name))))
-        counts = f"{item.before} records before and {item.after} after, by {item.table.dated_by}"
-        lines.append(f"\n{title}: {counts}" if title else f"\n{counts}")
-        prefix = f"{item.table.name}." if item.table.name else ""
-        lines += [f"  {clean(prefix + change.field)}: {describe(change)}" for change in item.alarms]
-        lines += [
-            f"  {clean(prefix + change.field)}: {describe(change)}. Fine if you switched to it."
-            for change in item.switches
-        ]
-        if item.shifts:
-            shifts = [f"{clean(prefix + change.field)} ({describe(change)})" for change in item.shifts]
-            lines.append(f"  Also changed: {shorten(shifts)}")
-        if not item.alarms:
-            nothing = "Nothing else" if item.switches or item.shifts else "Nothing"
-            lines.append(f"  {nothing} changed by 30 points or more in {item.fields} field(s).")
-        if item.new_fields:
-            lines.append(
-                f"  New since then, usually a change to your app: {shorten(list(map(clean, item.new_fields)))}"
-            )
+        if item not in quiet:
+            lines += ["", *what_changed(item)]
     if quiet:
-        lines.append(f"\nNothing changed by 30 points or more in {tables(quiet)}")
+        lines.append(f"\nNothing went empty or took over in {tables(quiet)}")
     if compared and (few := [item for item in comparisons if not item.enough and item.before + item.after]):
         lines.append(f"\nFewer than {MIN_RECORDS} records on one side: {tables(few)}")
     if not compared:
@@ -223,13 +203,14 @@ def health_summary(comparisons: list[Comparison], models: list[str], skipped: li
         if best.after:
             lines.append(
                 f"{best.after} record(s) since then and {best.before} before, by {best.table.dated_by}. "
-                f"A comparison needs at least {MIN_RECORDS} on each side."
+                f"A comparison needs at least {MIN_RECORDS} on each side, within a year."
             )
         else:
             lines.append(
-                f"Nothing was saved since then, after {best.before} record(s) in the {WINDOW.days} days before, "
+                f"Nothing was saved since then, after {best.before} record(s) in the {best.days_before} days before, "
                 f"by {best.table.dated_by}. Does the job still run, and is this copy up to date?"
             )
+        lines += [line.strip() for line in missing(best)]
     elif any(item.alarms for item in compared):
         lines.append(
             "\nA new version of your app can do this too. Look at a few records from before and after that day."
@@ -240,24 +221,69 @@ def health_summary(comparisons: list[Comparison], models: list[str], skipped: li
                 "assistant map them: shiftlock map"
             )
     else:
-        lines.append("\nshiftlock looks for fields that go empty and values that take over. It doesn't read the texts.")
-    if skipped:
-        lines.append(f"\nNot readable, so left out: {shorten(list(map(clean, skipped)))}")
+        lines.append(
+            "\nshiftlock looks for fields that go empty and values that take over, by 30 points or more. "
+            "It doesn't read the texts."
+        )
+    if left_out:
+        lines.append(f"\nLeft out: {shorten(list(map(clean, left_out)))}")
     return "\n".join(lines)
 
 
+def what_changed(item: Comparison) -> list[str]:
+    """In one kind of records."""
+    prefix = f"{item.table.name}." if item.table.name else ""
+    named = [(clean(prefix + change.field), change) for change in item.alarms]
+    lines = [f"  {name}: {describe(change)}" for name, change in named]
+    named = [(clean(prefix + change.field), change) for change in item.switches]
+    lines += [f"  {name}: {describe(change)}. Fine if you switched to it." for name, change in named]
+    for title, changes in (("Also changed", item.shifts), ("Too few records to be sure", item.unsure)):
+        if changes:
+            shown = [f"{clean(prefix + change.field)} ({describe(change)})" for change in changes]
+            lines.append(f"  {title}: {shorten(shown)}")
+    if item.fields and not item.alarms:
+        nothing = "Nothing else" if lines else "Nothing"
+        lines.append(f"  {nothing} went empty or took over in {item.fields} field(s).")
+    if item.dates:
+        names = shorten([clean(prefix + name) for name in item.dates])
+        lines.append(
+            f"  {names} hold{'s' if len(item.dates) == 1 else ''} dates. Only missing ones would have been noticed."
+        )
+    elif not item.fields:
+        lines.append("  Nothing to compare: every field is empty or holds a date.")
+    if item.new_fields:
+        lines.append(f"  New since then, usually a change to your app: {shorten(list(map(clean, item.new_fields)))}")
+
+    days = [f"in the {number} days " for number in (item.days_before, item.days_after)]
+    if item.days_before == item.days_after == WINDOW.days:
+        days = ["", ""]
+    counts = f"{item.before} records {days[0]}before and {item.after} {days[1]}after, by {item.table.dated_by}"
+    title = clean(" ".join(filter(None, (item.table.files, item.table.name))))
+    return [f"{title}: {counts}" if title else counts, *lines, *missing(item)]
+
+
+def missing(item: Comparison) -> list[str]:
+    lines = []
+    if item.table.undated:
+        lines.append(f"  {item.table.undated} record(s) have no date, so they were left out.")
+    if item.too_much_left_out:
+        lines.append("  This is no all-clear: a break could be in the records that were left out.")
+    return lines
+
+
 def tables(items: list[Comparison]) -> str:
-    names = [" ".join(filter(None, (item.table.files, item.table.name))) or "the file itself" for item in items]
-    counts = [
-        f"{clean(name)} ({item.before} before, {item.after} after)" for name, item in zip(names, items, strict=True)
-    ]
-    return shorten(counts)
+    shown = []
+    for item in items:
+        name = clean(" ".join(filter(None, (item.table.files, item.table.name)))) or "the file itself"
+        undated = f", {item.table.undated} without a date" if item.table.undated else ""
+        shown.append(f"{name} ({item.before} before, {item.after} after{undated})")
+    return shorten(shown)
 
 
 def describe(change: Change) -> str:
     shares, value = f"in {change.before:.0%} -> {change.after:.0%}", cut(change.value)
     match change.kind:
-        case Kind.EMPTY:
+        case Kind.EMPTY if not change.value:
             return f"empty {shares}"
         case Kind.VALUE:
             return f"{value} {shares}"

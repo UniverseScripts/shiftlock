@@ -4,7 +4,7 @@ import datetime as dt
 import json
 import re
 from collections import Counter
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from enum import StrEnum
 from math import sqrt
@@ -14,10 +14,11 @@ from typing import Any
 from shiftlock.config import CONFIG_FILE, load_config
 from shiftlock.errors import ConfigError
 from shiftlock.retirements import find_retirement
-from shiftlock.saved_data import ANY_DAY, Table, is_empty
-from shiftlock.scan import scan_path
+from shiftlock.saved_data import ANY_DAY, MAX_DATE, YEAR_LAST, Table, is_blank, is_empty
+from shiftlock.scan import OTHER_HOSTS, scan_path
 
 WINDOW = dt.timedelta(days=60)
+LONGEST = dt.timedelta(days=365)  # for jobs that save so rarely that 60 days hold too few records
 MIN_RECORDS = 14
 MIN_SHIFT = 0.30
 MIN_Z = 4.0
@@ -29,7 +30,16 @@ MODEL_NAME = re.compile(
     r"(?:[\w.-]+/)*(?:gpt|chatgpt|claude|gemini|gemma|llama|mistral|mixtral|qwen|deepseek|grok|o\d)-[\w.:-]+",
     re.IGNORECASE,
 )
-DATE_WORDS = {"date", "time", "timestamp", "year", "month", "week", "day"}
+DATE_WORDS = {"date", "time", "timestamp", "year", "month", "week", "day", "weekday"}
+# What a date or a length of time is made of, apart from numbers, such as "Mon", "December" or "5 min".
+TIME_WORD = re.compile(
+    r"jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sept?(ember)?|oct(ober)?|nov(ember)?"
+    r"|dec(ember)?|mon(day)?|tue(s|sday)?|wed(nesday)?|thu(r|rs|rsday)?|fri(day)?|sat(urday)?|sun(day)?"
+    r"|spring|summer|autumn|fall|winter|today|ago|[ap]m|utc|gmt|[tz]"
+    r"|[smhdwqy]|secs?|mins?|[hy]rs?|wks?|(second|minute|hour|day|week|month|quarter|year)s?"
+)
+
+Test = Callable[[Any], bool]
 
 
 class Kind(StrEnum):
@@ -46,6 +56,11 @@ class Change:
     after: float
     kind: Kind = Kind.VALUE
     value: str = ""  # as JSON; the most frequent one, if there are several
+    sure: bool = True  # False if chance could explain it
+
+    @property
+    def rises(self) -> bool:
+        return self.after - self.before >= MIN_SHIFT
 
 
 @dataclass
@@ -54,20 +69,36 @@ class Comparison:
     since: dt.date
     before: int
     after: int
-    fields: int = 0
+    days_before: int = WINDOW.days
+    days_after: int = WINDOW.days
+    fields: int = 0  # that hold something to compare
     alarms: list[Change] = field(default_factory=list)
     switches: list[Change] = field(default_factory=list)  # a model that did not answer before that day
     shifts: list[Change] = field(default_factory=list)  # worth a look, but a step that broke does more
+    unsure: list[Change] = field(default_factory=list)  # with more records, this would be an alarm
     new_fields: list[str] = field(default_factory=list)
+    dates: list[str] = field(default_factory=list)  # fields that the user chose, but dates can't be compared
 
     @property
     def enough(self) -> bool:
         return min(self.before, self.after) >= MIN_RECORDS
 
+    @property
+    def too_much_left_out(self) -> bool:
+        """Enough records without a date, or that nobody can read, to hide a break."""
+        missing = self.table.undated + self.table.damaged
+        return missing > 0 and missing >= MIN_SHIFT * (self.after + missing)
+
+    @property
+    def is_quiet(self) -> bool:
+        found = self.alarms or self.switches or self.shifts or self.unsure or self.new_fields or self.dates
+        return self.enough and self.fields > 0 and not found and not self.too_much_left_out
+
 
 def days_of_change(model: str | None, folder: Path) -> dict[dt.date, list[str]]:
     """The past shutdown days of the named model, or else of the models in the code and in shiftlock.yaml."""
-    names = {model} if model else {hit.model for hit in scan_path(folder).hits}
+    hits = [] if model else scan_path(folder).hits
+    names = {model} if model else {hit.model for hit in hits if hit.provider not in OTHER_HOSTS}
     if not model and (folder / CONFIG_FILE).exists():
         names.add(load_config(folder / CONFIG_FILE).baseline.model)
     days: dict[dt.date, list[str]] = {}
@@ -76,9 +107,12 @@ def days_of_change(model: str | None, folder: Path) -> dict[dt.date, list[str]]:
         if retirement and retirement.date and retirement.date <= dt.date.today():
             days.setdefault(retirement.date, []).append(name)
     if not days:
-        missing = (
-            f"no past shutdown date is known for {model}" if model else "no model in this folder has been shut down"
-        )
+        elsewhere = sorted({hit.model for hit in hits} - names)
+        missing = "no model in this folder has been shut down"
+        if model:
+            missing = f"no past shutdown date is known for {model}"
+        elif elsewhere:
+            missing += f" by its provider. Hosts such as Azure set their own dates, here for {', '.join(elsewhere)}"
         raise ConfigError(f"{missing}. Name the old model with --model, or the day of the change with --since")
     return dict(sorted(days.items()))
 
@@ -95,42 +129,59 @@ def is_wanted(name: str, wanted: Collection[str]) -> bool:
 
 def compare_records(table: Table, since: dt.date, wanted: Collection[str] = ()) -> Comparison:
     rows = sorted(table.rows, key=lambda row: row[0])
-    before = [fields for day, fields in rows if since - WINDOW <= day < since]
-    after = [fields for day, fields in rows if since <= day < since + WINDOW]
-    result = Comparison(table, since, len(before), len(after))
+    days_before, before = nearest([((since - day).days, fields) for day, fields in rows if day < since])
+    days_after, after = nearest([((day - since).days + 1, fields) for day, fields in rows if day >= since])
+    result = Comparison(table, since, len(before), len(after), days_before, days_after)
     if not result.enough:
         return result
-    names = [
-        name for name in dict.fromkeys(name for record in before + after for name in record) if is_wanted(name, wanted)
-    ]
-    result.fields = len(names)
-    for name in names:
-        compare_field(result, name, [record.get(name) for record in before], [record.get(name) for record in after])
+    for name in dict.fromkeys(name for record in before + after for name in record):
+        if is_wanted(name, wanted):
+            old, new = ([record.get(name) for record in records] for records in (before, after))
+            compare_field(result, name, old, new, chosen=bool(wanted))
     return result
 
 
-def compare_field(result: Comparison, name: str, old: list[Any], new: list[Any]) -> None:
-    empty = Change(name, share(old), share(new), Kind.EMPTY)
-    if moved(empty, old, new):
-        if empty.after > empty.before:
+def nearest(side: list[tuple[int, dict[str, Any]]]) -> tuple[int, list[dict[str, Any]]]:
+    """The records of 60 days, or of as many days as 14 records take. `side` holds the distance in days for each."""
+    distances = sorted(distance for distance, _ in side)
+    needed = distances[MIN_RECORDS - 1] if len(distances) >= MIN_RECORDS else LONGEST.days
+    days = min(max(WINDOW.days, needed), LONGEST.days)
+    return days, [fields for distance, fields in side if distance <= days]
+
+
+def compare_field(result: Comparison, name: str, old: list[Any], new: list[Any], chosen: bool) -> None:
+    words = {word.lower() for word in re.findall(r"[A-Z]?[a-z]+", name)}
+    is_date = is_dated if chosen or not words & DATE_WORDS else is_time  # the name of a chosen field says nothing
+    filled = [value for value in (*old, *new) if not is_empty(value)]
+    only_dates = bool(filled) and all(map(is_date, filled))
+    if only_dates and chosen:
+        result.dates.append(name)
+    elif filled and not only_dates:
+        result.fields += 1
+
+    empty = emptied(name, old, new)
+    if empty.sure and abs(empty.after - empty.before) >= MIN_SHIFT:
+        if empty.rises:
             result.alarms.append(empty)
         else:
             result.new_fields.append(name)
         return
-    if DATE_WORDS.intersection(word.lower() for word in re.findall(r"[A-Z]?[a-z]+", name)):
-        return
     # Values that only get rarer are no news: the app grew.
-    rising = [
-        change for change in value_changes(name, old, new) if change.after > change.before and moved(change, old, new)
+    rising = [change for change in value_changes(name, old, new, is_date) if change.rises]
+    others = [new_labels(name, old, new, is_date), repeated_texts(name, old, new, is_date)]
+    signs = [
+        *[change for change in rising if change.sure][:1],
+        *(change for change in others if change and change.sure),
     ]
-    signs = [change for change in (*rising[:1], new_labels(name, old, new), repeated_texts(name, old, new)) if change]
     takeover = next((change for change in signs if change.after >= TAKES_OVER), None)
-    if switches := [change for change in (*rising, takeover) if change and is_new_model(change)]:
+    if switches := [change for change in (*rising, takeover) if change and change.sure and is_new_model(change)]:
         result.switches += dict.fromkeys(switches)
     elif takeover:
         result.alarms.append(takeover)
     else:
         result.shifts += signs[:1]
+        hints = [change for change in (*rising, *others) if change and change.after >= TAKES_OVER]
+        result.unsure += [change for change in (*([empty] if empty.rises else []), *hints) if not change.sure][:1]
 
 
 def is_new_model(change: Change) -> bool:
@@ -140,55 +191,74 @@ def is_new_model(change: Change) -> bool:
     return is_name and change.before == 0
 
 
-def share(values: list[Any]) -> float:
-    return sum(map(is_empty, values)) / len(values)
-
-
 def is_dated(value: Any) -> bool:
-    return isinstance(value, str) and len(value) <= 40 and ANY_DAY.search(value) is not None
+    if not isinstance(value, str) or len(value) > MAX_DATE:
+        return False
+    return any(date.search(value) for date in (ANY_DAY, YEAR_LAST))
 
 
-def value_changes(name: str, old: list[Any], new: list[Any]) -> list[Change]:
+def is_time(value: Any) -> bool:
+    """In a field such as `week` or `reading_time`, 42, "Monday" and "5 min" say as little as a date."""
+    if not isinstance(value, str):
+        return isinstance(value, int | float) and not isinstance(value, bool)
+    words = re.findall(r"[^\W\d_]+", value.lower())
+    return is_dated(value) or (re.search(r"\w", value) is not None and all(map(TIME_WORD.fullmatch, words)))
+
+
+def emptied(name: str, old: list[Any], new: list[Any]) -> Change:
+    before, after = (sum(map(is_empty, values)) / len(values) for values in (old, new))
+    nothing = [value for value in (*new, *old) if is_empty(value)]
+    words = Counter(json.dumps(value, ensure_ascii=False) for value in nothing if not is_blank(value))
+    word = words.most_common(1)[0][0] if words else ""
+    # If the field was never empty and always said "failed", then "failed" is what the user should read.
+    kind = Kind.VALUE if word and words[word] == len(nothing) else Kind.EMPTY
+    return Change(name, before, after, kind, word, sure=is_sure(before, after, len(old), len(new)))
+
+
+def value_changes(name: str, old: list[Any], new: list[Any], is_date: Test) -> list[Change]:
     """How often each frequent value occurs, the most frequent one after that day first."""
     was, now = (
-        Counter(
-            json.dumps(value, ensure_ascii=False) for value in values if not is_empty(value) and not is_dated(value)
-        )
+        Counter(json.dumps(value, ensure_ascii=False) for value in values if not is_empty(value) and not is_date(value))
         for values in (old, new)
     )
-    changes = [Change(name, was[value] / len(old), now[value] / len(new), value=value) for value in was | now]
-    return sorted((c for c in changes if max(c.before, c.after) >= MIN_SHARE), key=lambda c: -c.after)
+    changes = []
+    for value in was | now:
+        before, after = was[value] / len(old), now[value] / len(new)
+        if max(before, after) >= MIN_SHARE:
+            sure = is_sure(before, after, len(old), len(new))
+            changes.append(Change(name, before, after, value=value, sure=sure))
+    return sorted(changes, key=lambda change: -change.after)
 
 
-def new_labels(name: str, old: list[Any], new: list[Any]) -> Change | None:
+def new_labels(name: str, old: list[Any], new: list[Any], is_date: Test) -> Change | None:
     """A whole new set of labels, such as "positive" and "negative" instead of "Positive" and "Negative"."""
     known = [value for value in old if not is_empty(value)]
-    if not all(isinstance(value, str) and not value.isdigit() and not is_dated(value) for value in known):
+    if not all(isinstance(value, str) and not value.isdigit() and not is_date(value) for value in known):
         return None
     labels = set(known)
     unseen = Counter(value for value in new if isinstance(value, str) and value not in labels and not is_empty(value))
     # Names and texts have many different values, labels only a few that come back.
     if not (0 < len(labels) <= MAX_LABELS and 0 < len(unseen) <= MAX_LABELS) or len(known) < 3 * len(labels):
         return None
-    change = Change(name, 0, unseen.total() / len(new), Kind.LABELS, most_frequent(unseen))
-    return change if moved(change, old, new) else None
+    after = unseen.total() / len(new)
+    change = Change(name, 0, after, Kind.LABELS, most_frequent(unseen), is_sure(0, after, len(old), len(new)))
+    return change if change.rises else None
 
 
-def repeated_texts(name: str, old: list[Any], new: list[Any]) -> Change | None:
+def repeated_texts(name: str, old: list[Any], new: list[Any], is_date: Test) -> Change | None:
     """A few template texts where every record used to have its own."""
     size = min(len(old), len(new))  # more records repeat more
     old, new = (values[:: len(values) // size][:size] for values in (old, new))
-    was, now = repeated(old), repeated(new)
+    was, now = repeated(old, is_date), repeated(new, is_date)
     if not 0 < len(now) <= MAX_LABELS:
         return None
-    change = Change(name, was.total() / size, now.total() / size, Kind.TEXTS, most_frequent(now))
-    return change if moved(change, old, new) else None
+    before, after = was.total() / size, now.total() / size
+    change = Change(name, before, after, Kind.TEXTS, most_frequent(now), is_sure(before, after, size, size))
+    return change if change.rises else None
 
 
-def repeated(values: list[Any]) -> Counter[str]:
-    counts = Counter(
-        value for value in values if isinstance(value, str) and not is_empty(value) and not is_dated(value)
-    )
+def repeated(values: list[Any], is_date: Test) -> Counter[str]:
+    counts = Counter(value for value in values if isinstance(value, str) and not is_empty(value) and not is_date(value))
     return Counter({value: count for value, count in counts.items() if count >= REPEATED})
 
 
@@ -196,10 +266,7 @@ def most_frequent(values: Counter[str]) -> str:
     return json.dumps(values.most_common(1)[0][0], ensure_ascii=False)
 
 
-def moved(change: Change, old: list[Any], new: list[Any]) -> bool:
-    """By 30 points or more, and by far more than chance explains."""
-    n, m = len(old), len(new)
-    pooled = (change.before * n + change.after * m) / (n + m)
-    spread = sqrt(pooled * (1 - pooled) * (1 / n + 1 / m))
-    shift = abs(change.after - change.before)
-    return shift >= MIN_SHIFT and shift >= MIN_Z * spread
+def is_sure(before: float, after: float, n: int, m: int) -> bool:
+    """By far more than chance explains, with n records before and m after."""
+    pooled = (before * n + after * m) / (n + m)
+    return abs(after - before) >= MIN_Z * sqrt(pooled * (1 - pooled) * (1 / n + 1 / m))

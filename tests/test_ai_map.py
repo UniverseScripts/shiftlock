@@ -343,6 +343,14 @@ def test_health_compares_the_fields_on_the_map() -> None:
     assert "--field" not in result.output
 
 
+def test_health_names_the_fields_on_the_map_that_were_not_saved() -> None:
+    show(triage_map())
+    tickets = saved_tickets(ticket_priority="")
+    result = health([{name.replace("ticket_p", "ticketP"): value for name, value in one.items()} for one in tickets])
+    assert "Compared only the fields on your map: summary" in result.output
+    assert "On your map, but not in this data: ticket_priority\n" in result.output, result.output
+
+
 def test_health_with_a_named_field_leaves_the_map_out() -> None:
     show(triage_map())
     result = health(saved_tickets(), "--field", "queue_length")
