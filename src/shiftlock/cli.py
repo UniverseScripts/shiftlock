@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import secrets
@@ -17,7 +18,7 @@ from shiftlock.assistant import assistant_server
 from shiftlock.compare import ask, compare, make_plan, plan_to_save
 from shiftlock.config import CONFIG_FILE, MAP_FILE, TEMPLATE, load_config
 from shiftlock.domain import Decision, is_rejection
-from shiftlock.errors import ConfigError, ExitCode, ShiftlockError, SuiteImportError
+from shiftlock.errors import ConfigError, ExitCode, ShiftlockError, StoppedError, SuiteImportError
 from shiftlock.health import compare_records, days_of_change, field_names, is_wanted
 from shiftlock.importers.openai_jsonl import import_openai_jsonl
 from shiftlock.mcp import serve_stdio
@@ -28,6 +29,8 @@ from shiftlock.scan import find_models, provider_for, scan_path
 from shiftlock.security import (
     API_KEY_VARIABLES,
     WORKSPACE,
+    clean,
+    clean_lines,
     configure_logging,
     ensure_workspace,
     redact,
@@ -60,7 +63,22 @@ DECISION_EXIT_CODES = {
     Decision.CONDITIONAL: ExitCode.CONDITIONAL,
     Decision.INCONCLUSIVE: ExitCode.INCONCLUSIVE,
 }
-ConfigOption = Annotated[Path, typer.Option("--config", "-c", help="Path to shiftlock.yaml.")]
+ConfigOption = Annotated[
+    Path, typer.Option("--config", "-c", help="Path to shiftlock.yaml. The paths in it count from the current folder.")
+]
+
+
+def say(text: str = "", err: bool = False) -> None:
+    """Names, paths and error texts come from files and providers, so they must not steer the terminal."""
+    typer.echo(clean_lines(text), err=err)
+
+
+def agreed(question: str, option: str) -> bool:
+    try:
+        return typer.confirm(clean(question))
+    except typer.Abort:  # Ctrl+C, or nobody is there, as in a CI job
+        say(err=True)
+        raise StoppedError(f"nobody answered, so nothing was done. Where nobody can, use {option}.") from None
 
 
 class PersonalData(StrEnum):
@@ -101,7 +119,7 @@ def scan(
         }
         typer.echo(json.dumps(report, indent=2))
     else:
-        typer.echo(scan_summary(result, models, today, days))
+        say(scan_summary(result, models, today, days))
     raise typer.Exit(ExitCode.NO_GO if any(item.status in ACT_ON for item in models) else ExitCode.GO)
 
 
@@ -109,15 +127,15 @@ def scan(
 def map_steps() -> None:
     """Show what depends on your AI models. Your coding assistant writes the map; this checks it against the code."""
     if not MAP_FILE.exists():
-        typer.echo(f"There is no {MAP_FILE} here yet. Give your coding assistant these instructions:\n\n{HOW_TO}")
+        say(f"There is no {MAP_FILE} here yet. Give your coding assistant these instructions:\n\n{HOW_TO}")
         raise typer.Exit(ExitCode.INCONCLUSIVE)
     checked = check_map(load_map(), Path())
-    typer.echo(map_summary(checked))
+    say(map_summary(checked))
     if checked.problems:
         raise typer.Exit(ExitCode.NO_GO)
     picture = WORKSPACE / "map.html"
     write_private_file(picture, map_picture(checked))
-    typer.echo(f"Picture: {picture}")
+    say(f"Picture: {picture}")
 
 
 @app.command()
@@ -146,17 +164,15 @@ def health(
         on_the_map = load_map().saved_names()
         fields = [wanted for wanted in on_the_map if any(is_wanted(name, [wanted]) for name in names)]
         if fields:
-            typer.echo(f"Compared only the fields on your map: {', '.join(fields)}")
+            say(f"Compared only the fields on your map: {', '.join(fields)}")
             if not_saved := [wanted for wanted in on_the_map if wanted not in fields]:
-                typer.echo(f"On your map, but not in this data: {', '.join(not_saved)}")
+                say(f"On your map, but not in this data: {', '.join(not_saved)}")
         else:
-            typer.echo("None of the fields on your map is in this data, so all of its fields were compared.")
-        typer.echo()
+            say("None of the fields on your map is in this data, so all of its fields were compared.")
+        say()
     tables = [table for table in tables if any(is_wanted(name, fields or []) for name in field_names(table))]
     comparisons = {day: [compare_records(table, day, fields or []) for table in tables] for day in days}
-    typer.echo(
-        "\n\n".join(health_summary(comparisons[day], models, left_out, bool(fields)) for day, models in days.items())
-    )
+    say("\n\n".join(health_summary(comparisons[day], models, left_out, bool(fields)) for day, models in days.items()))
     everything = [item for group in comparisons.values() for item in group]
     if any(item.alarms for item in everything):
         raise typer.Exit(ExitCode.NO_GO)
@@ -185,17 +201,17 @@ def init(
             )
     ensure_workspace()
     if CONFIG_FILE.exists():
-        typer.echo(f"{CONFIG_FILE} already exists; left unchanged.")
+        say(f"{CONFIG_FILE} already exists; left unchanged.")
         return
     CONFIG_FILE.write_text(template, encoding="utf-8")
     if old and new:
-        typer.echo(f"Created {CONFIG_FILE}: {old} -> {new}")
+        say(f"Created {CONFIG_FILE}: {old} -> {new}")
         for other in others:
-            typer.echo(f"The provider also names {other}. To test that one, make it the candidate in {CONFIG_FILE}.")
-        typer.echo("Next: shiftlock import <your logged requests>.jsonl")
+            say(f"The provider also names {other}. To test that one, make it the candidate in {CONFIG_FILE}.")
+        say("Next: shiftlock import <your logged requests>.jsonl")
     else:
         missing = " and ".join(side for side, model in (("baseline", old), ("candidate", new)) if not model)
-        typer.echo(f"Created {CONFIG_FILE}. Set the {missing} model ID next.")
+        say(f"Created {CONFIG_FILE}. Set the {missing} model ID next.")
 
 
 @app.command("import")
@@ -212,7 +228,7 @@ def import_suite(
     """Import test cases from a Batch-API or fine-tuning JSONL file. Nothing leaves your machine."""
     result = import_openai_jsonl(file, answers)
     for issue in result.issues:
-        typer.echo(f"skipped {issue}", err=True)
+        say(f"skipped {issue}", err=True)
     if not result.cases:
         raise SuiteImportError(f"no valid cases in {file}")
     cases = result.cases
@@ -220,8 +236,9 @@ def import_suite(
         names = name_some([case.id for case in result.flagged])
         keep = personal_data is PersonalData.KEEP or (
             personal_data is PersonalData.ASK
-            and typer.confirm(
-                f"{len(result.flagged)} case(s) look like they contain emails or phone numbers ({names}). Keep them?"
+            and agreed(
+                f"{len(result.flagged)} case(s) look like they contain emails or phone numbers ({names}). Keep them?",
+                "--personal-data keep or --personal-data drop",
             )
         )
         if not keep:
@@ -234,22 +251,22 @@ def import_suite(
     path = save_suite(cases, name)
     dropped = len(result.cases) - len(cases)
     left_out = f", {dropped} left out because of emails or phone numbers" if dropped else ""
-    typer.echo(f"Imported {len(cases)} case(s) to {path} ({len(result.issues)} skipped{left_out}).")
+    say(f"Imported {len(cases)} case(s) to {path} ({len(result.issues)} skipped{left_out}).")
     if models := Counter(case.logged_models[0] for case in cases if case.logged_models):
         named = ", ".join(f"{model} ({count})" for model, count in models.most_common())
-        typer.echo(f"Models in the file: {named}.")
+        say(f"Models in the file: {named}.")
     if answered := sum(logged_answer(case) is not None for case in cases):
-        typer.echo(f"Answers in the file: {answered}. They count as the old model's once it is shut down.")
+        say(f"Answers in the file: {answered}. They count as the old model's once it is shut down.")
     if unreadable := result.unreadable_answers:
-        typer.echo(f"  - {len(unreadable)} answer(s) couldn't be read and count as missing. The first: {unreadable[0]}")
+        say(f"  - {len(unreadable)} answer(s) couldn't be read and count as missing. The first: {unreadable[0]}")
     for note in result.notes + untested_settings(cases):
-        typer.echo(f"  - {note}")
+        say(f"  - {note}")
 
 
 @app.command()
 def estimate(config_path: ConfigOption = CONFIG_FILE) -> None:
     """Estimate calls, tokens and worst-case cost without calling any API."""
-    typer.echo(estimate_summary(make_plan(load_config(config_path))))
+    say(estimate_summary(make_plan(load_config(config_path))))
 
 
 @app.command()
@@ -261,31 +278,40 @@ def save(
     config = load_config(config_path)
     plan, model = plan_to_save(config), config.baseline.model
     if plan.old_is_gone and plan.saved_answers < len(plan.known):
-        typer.echo(f"{model} is shut down, so it can't answer any more. {plan.saved_answers} answer(s) are saved.")
+        say(f"{model} is shut down, so it can't answer any more. {plan.saved_answers} answer(s) are saved.")
         raise typer.Exit(ExitCode.INCONCLUSIVE)
     if not plan.calls:
-        typer.echo(f"All {plan.saved_answers} answer(s) from {model} are already saved in {ANSWERS}.")
+        say(f"All {plan.saved_answers} answer(s) from {model} are already saved in {ANSWERS}.")
         return
     plan.require_prices()
-    typer.echo(estimate_summary(plan))
-    if not yes and not typer.confirm(f"Ask {model} now? This calls the provider API with your key"):
-        raise typer.Exit(ExitCode.GO)
+    say(estimate_summary(plan))
+    if not yes and not agreed(f"Ask {model} now? This calls the provider API with your key", "--yes"):
+        say("Nothing was sent.")
+        raise typer.Exit(ExitCode.STOPPED)
 
     outcome = ask(plan)
     in_total = plan_to_save(config).saved_answers
     refused = [result.completion for result in outcome.results if is_rejection(result.completion)]
     left = len(plan.calls) + plan.saved_answers - in_total - len(refused)
-    typer.echo(f"Saved {in_total - plan.saved_answers} answer(s) from {model} in {ANSWERS}.")
+    say(f"Saved {in_total - plan.saved_answers} answer(s) from {model} in {ANSWERS}.")
     if refused:
-        typer.echo(f"{model} refused {len(refused)} call(s): {refused[0].error}")
+        say(f"{model} refused {len(refused)} call(s): {refused[0].error}")
     if left:
         incomplete = [result.completion for result in outcome.results if not is_answer(result.completion)]
         why = outcome.shut_down or outcome.stopped
         why = why or next((item.error or "cut off at the token limit" for item in incomplete), "no answer")
-        typer.echo(f"{left} answer(s) are missing: {why}")
+        say(f"{left} answer(s) are missing: {why}")
     if left or not in_total:
         raise typer.Exit(ExitCode.COST_CAP if outcome.cost_cap_reached else ExitCode.INCONCLUSIVE)
-    typer.echo("Keep that folder: after the shutdown nobody can make it again.")
+    say("Keep that folder: after the shutdown nobody can make it again.")
+
+
+def verdicts_in(names: str) -> set[Decision]:
+    try:
+        return {Decision(name.strip()) for name in names.split(",") if name.strip()}
+    except ValueError:
+        known = ", ".join(decision for decision in DECISION_EXIT_CODES if decision is not Decision.GO)
+        raise ConfigError(f"--fail-on takes one or more of {known}, not {names!r}") from None
 
 
 @app.command()
@@ -297,17 +323,18 @@ def run(
     ] = "no-go,conditional,inconclusive",
 ) -> None:
     """Run the suite on both models, score the outputs and write a report."""
-    failing = {Decision(value.strip()) for value in fail_on.split(",") if value.strip()}
+    failing = verdicts_in(fail_on)
     plan = make_plan(load_config(config_path))
     plan.require_prices()
-    typer.echo(estimate_summary(plan))
-    if not yes and not typer.confirm("Run now? This calls the provider APIs with your keys"):
-        raise typer.Exit(ExitCode.GO)
+    say(estimate_summary(plan))
+    if not yes and not agreed("Run now? This calls the provider APIs with your keys", "--yes"):
+        say("Nothing was sent.")
+        raise typer.Exit(ExitCode.STOPPED)
 
     result = compare(plan)
-    typer.echo("")
-    typer.echo(decision_summary(load_decision(result.run_id)[1]))
-    typer.echo(f"Report: {result.report}")
+    say("")
+    say(decision_summary(load_decision(result.run_id)[1]))
+    say(f"Report: {result.report}")
 
     if result.cost_cap_reached and result.decision is not Decision.NO_GO:
         raise typer.Exit(ExitCode.COST_CAP)
@@ -321,8 +348,8 @@ def report(run_id: Annotated[str | None, typer.Argument(help="Run ID; defaults t
         found_id, decision = load_decision(run_id)
     except (FileNotFoundError, OSError) as error:
         raise ConfigError(str(error)) from error
-    typer.echo(decision_summary(decision, f"Run {found_id}"))
-    typer.echo(f"Report: .shiftlock/runs/{found_id}/report.html")
+    say(decision_summary(decision, f"Run {found_id}"))
+    say(f"Report: .shiftlock/runs/{found_id}/report.html")
 
 
 @app.command()
@@ -340,19 +367,27 @@ def mcp(
     """Let an AI assistant use shiftlock. The assistant starts this command itself."""
     os.chdir(project)
     if sys.stdin.isatty():
-        typer.echo('Waiting for an AI assistant. See "Use it from your AI assistant" in the README.', err=True)
+        say('Waiting for an AI assistant. See "Use it from your AI assistant" in the README.', err=True)
     serve_stdio(assistant_server())
 
 
 def main() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):  # on Windows, a pipe gets an old code page that lacks most letters
+            stream.reconfigure(encoding="utf-8")
     try:
-        app()
+        code = app(standalone_mode=False)
+    except typer.TyperException as error:  # a wrong option or value, which would end with 2, our "conditional"
+        if message := error.format_message():
+            say(f"error: {redact(message)}", err=True)
+        raise SystemExit(ExitCode.CONFIG_ERROR) from None
     except ShiftlockError as error:
-        typer.echo(f"error: {redact(str(error))}", err=True)
+        say(f"error: {redact(str(error))}", err=True)
         raise SystemExit(error.exit_code) from None
     except Exception as error:
         error_id = secrets.token_hex(4)
-        typer.echo(f"unexpected error [{error_id}]: {type(error).__name__}: {redact(str(error))[:300]}", err=True)
+        say(f"unexpected error [{error_id}]: {type(error).__name__}: {redact(str(error))[:300]}", err=True)
         if debug_enabled:
-            typer.echo(redact(traceback.format_exc()), err=True)
+            say(redact(traceback.format_exc()), err=True)
         raise SystemExit(ExitCode.UNEXPECTED_ERROR) from None
+    raise SystemExit(code)
