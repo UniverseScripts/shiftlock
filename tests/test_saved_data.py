@@ -166,9 +166,11 @@ def test_records_without_a_date_are_counted(arguments: tuple[str, ...]) -> None:
     assert "40 record(s) have no date, so they were left out" in result.output
 
 
-def test_a_date_that_most_records_lack_is_named_but_not_used() -> None:
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_a_date_that_most_records_lack_is_named_but_not_used(wrapped: bool) -> None:
     records = [{"created": str(day), "summary": "x"} for day in DAYS] + [{"created": None, "summary": "x"}] * 40
-    Path("a.json").write_text(json.dumps(records), encoding="utf-8")
+    content = {"made_by": "job", "items": records} if wrapped else records
+    Path("a.json").write_text(json.dumps(content), encoding="utf-8")
     error = str(health("a.json").exception)
     assert "`created` holds a date in only 40 of 80 records" in error and "--date-field" in error
     assert "40 record(s) have no date" in health("a.json", "--date-field", "created").output

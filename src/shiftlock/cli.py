@@ -376,6 +376,11 @@ def mcp(
 
 
 def main() -> None:
+    run_app(app)
+
+
+def run_app(app: typer.Typer) -> None:
+    """Ends with one of our exit codes and a message without secrets, whatever happens."""
     for stream in (sys.stdout, sys.stderr):
         if isinstance(stream, io.TextIOWrapper):  # on Windows, a pipe gets an old code page that lacks most letters
             stream.reconfigure(encoding="utf-8")
