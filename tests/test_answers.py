@@ -371,6 +371,24 @@ def test_half_an_answer_is_not_saved(models: Models) -> None:
     assert "Saved 0 answer(s)" in result.output and "cut off at the token limit" in result.output
 
 
+def test_an_answer_that_the_apps_own_limit_cuts_off_is_saved(models: Models) -> None:
+    """The app never got more than that. After the shutdown only the saved answers can show it."""
+    save_suite([request("a", max_tokens=100, response_format=None, output_schema=None)], "default")
+    models.responder = lambda case, model: completion("Posit", outcome=Outcome.TRUNCATED)
+    result = invoke("save", "--yes")
+    assert result.exit_code == ExitCode.GO, result.output
+    assert "Saved 2 answer(s)" in result.output
+    models.asked()
+    assert invoke("save", "--yes").exit_code == ExitCode.GO
+    assert models.asked() == []
+    models.responder = lambda case, model: (
+        refusal(SHUT_DOWN, 404) if model == "base-model" else completion("Posit", outcome=Outcome.TRUNCATED)
+    )
+    result = invoke("run", "--yes")
+    assert result.exit_code == ExitCode.GO, result.output
+    assert models.asked() == ["new-model"] * 2
+
+
 def test_save_stops_at_the_cost_limit_and_goes_on_later(models: Models) -> None:
     Path("shiftlock.yaml").write_text(CONFIG + "max_cost_usd: 0.0115\n", encoding="utf-8")
     first = invoke("save", "--yes")

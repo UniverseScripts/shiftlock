@@ -299,7 +299,9 @@ def save(
     if refused:
         say(f"{model} refused {len(refused)} call(s): {refused[0].error}")
     if left:
-        incomplete = [result.completion for result in outcome.results if not is_answer(result.completion)]
+        cases = {call.case.id: call.case for call in plan.calls}
+        given = [(cases[result.case_id], result.completion) for result in outcome.results]
+        incomplete = [completion for case, completion in given if not is_answer(case, completion)]
         why = outcome.shut_down or outcome.stopped
         why = why or next((item.error or "cut off at the token limit" for item in incomplete), "no answer")
         say(f"{left} answer(s) are missing: {why}")

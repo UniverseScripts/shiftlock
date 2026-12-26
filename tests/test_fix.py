@@ -9,7 +9,7 @@ from shiftlock.config import FixConfig
 from shiftlock.domain import Role, TestCase
 from shiftlock.errors import ConfigError, ProviderError
 from shiftlock.estimate import estimate_run, planned_calls
-from shiftlock.fix import apply_fix, apply_fix_to_suite, suggest_fix
+from shiftlock.fix import apply_fix, apply_fix_to_suite, describe, suggest_fix
 from tests.conftest import (
     LOOKUP_TOOL,
     FakeProvider,
@@ -119,6 +119,14 @@ def test_fix_changes_temperature() -> None:
 def test_removing_max_tokens_keeps_the_limit_under_the_new_name() -> None:
     fixed = apply_fix(logged_case(max_tokens=300, max_tokens_field="max_tokens"), fix(remove=["max_tokens"]))
     assert (fixed.max_tokens_field, fixed.max_tokens) == ("max_completion_tokens", 300)
+
+
+def test_a_token_limit_under_a_new_name_is_described_as_one() -> None:
+    """With "remove max_tokens" the user's code would have no limit, and that isn't what was tested."""
+    renamed = fix(set={"reasoning_effort": "none"}, remove=["max_tokens"])
+    assert describe(renamed) == "set reasoning_effort=none, rename max_tokens to max_completion_tokens"
+    raised = fix(set={"max_completion_tokens": 900}, remove=["max_tokens", "temperature"])
+    assert describe(raised) == "set max_completion_tokens=900, remove max_tokens, remove temperature"
 
 
 def test_setting_a_token_limit_replaces_the_logged_one() -> None:

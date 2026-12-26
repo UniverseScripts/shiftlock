@@ -59,6 +59,8 @@ def last_versions() -> Mapping[str, Retirement]:
 
 def find_retirement(model: str) -> Retirement | None:
     """The entry for this model. The pages list some models with their date, some without, and rarely both."""
+    if model.startswith("ft:"):  # ft:BASE:ORGANIZATION:NAME:ID. A fine-tuned model ends with its base model.
+        model = model.split(":")[1]
     listed = load_retirements()
     name = VERSION.sub("", model)
     is_dated = name != model and not model.endswith("-latest")

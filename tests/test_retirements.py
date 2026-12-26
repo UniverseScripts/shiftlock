@@ -33,6 +33,13 @@ def test_a_model_without_a_date_has_not_ended() -> None:
     assert days_left("gemini-3.5-flash") is None and not has_ended("gemini-3.5-flash")  # rerouted, without a date
 
 
+def test_a_fine_tuned_model_ends_with_its_base_model() -> None:
+    """https://developers.openai.com/api/docs/deprecations.md: "For a fine-tuned model, use its base model ID"."""
+    ends = find_retirement("ft:gpt-4o-mini-2024-07-18:acme::abc123")
+    assert ends and ends == find_retirement("gpt-4o-mini-2024-07-18")
+    assert find_retirement("ft:gpt-6-luna:acme::abc123") is None and find_retirement("ft:") is None
+
+
 def test_names_the_page_that_a_date_is_from() -> None:
     on_the_page, in_the_library = find_retirement("claude-opus-4-1-20250805"), find_retirement("claude-1.3-100k")
     assert on_the_page and on_the_page.source.startswith("https://platform.claude.com/")
