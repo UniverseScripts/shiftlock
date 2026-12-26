@@ -271,4 +271,7 @@ def apply_fix_to_suite(cases: list[TestCase], fix: FixConfig) -> list[TestCase]:
 
 def describe(fix: FixConfig) -> str:
     parts = [f"set {name}={value if isinstance(value, str) else json.dumps(value)}" for name, value in fix.set.items()]
-    return ", ".join(parts + [f"remove {name}" for name in fix.remove])
+    for name in fix.remove:
+        renamed = name == "max_tokens" and "max_completion_tokens" not in fix.set
+        parts.append(f"rename {name} to max_completion_tokens" if renamed else f"remove {name}")
+    return ", ".join(parts)

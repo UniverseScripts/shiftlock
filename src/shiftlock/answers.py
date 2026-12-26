@@ -42,15 +42,18 @@ def fingerprint(case: TestCase) -> str:
     return hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
 
 
-def is_answer(completion: Completion) -> bool:
-    """A refused request counts: such a request never worked. A passing error or half a reply doesn't."""
+def is_answer(case: TestCase, completion: Completion) -> bool:
+    """A refused request counts: such a request never worked. A passing error doesn't.
+
+    What the app's own token limit cuts off is all that the app gets. What shiftlock's limit cuts off is half a reply.
+    """
     if completion.outcome is Outcome.ERROR:
         return is_rejection(completion)
-    return completion.outcome is not Outcome.TRUNCATED
+    return completion.outcome is not Outcome.TRUNCATED or case.max_tokens is not None
 
 
 def save_answer(file: Path, case: TestCase, result: CaseResult) -> None:
-    if is_answer(result.completion):
+    if is_answer(case, result.completion):
         answer = SavedAnswer(
             provider=result.provider,
             model=result.model,
