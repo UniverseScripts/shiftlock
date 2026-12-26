@@ -156,7 +156,9 @@ def why_no_dates(path: Path, rows: list[Row], date_field: str | None) -> str:
         return f"no dates found in {path}. Name the field that holds them with --date-field"
     example = next((value for value in values[dates] if parse_day(value) is None), None)
     if example is None:
-        found = f"`{dates}` holds a date in only {len(values[dates])} of {len(rows)} records"
+        tables = {row.place for row in rows if dates in row.fields}
+        records = sum(row.place in tables for row in rows)
+        found = f"`{dates}` holds a date in only {len(values[dates])} of {records} records"
         return f"{found}. If that is the day on which they were saved, name it with --date-field"
     shown = json.dumps(example, ensure_ascii=False)[: MAX_DATE + 2]
     if isinstance(example, str) and YEAR_LAST.match(example.strip()):
