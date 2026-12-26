@@ -5,11 +5,11 @@ import json
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
 from typing import Any
 
 from jsonschema import Draft202012Validator, SchemaError
-from openai.types.chat.completion_create_params import CompletionCreateParamsBase
 from pydantic import ValidationError
 
 from shiftlock.domain import Completion, Outcome, TestCase, ToolCall
@@ -18,7 +18,6 @@ from shiftlock.errors import SuiteImportError
 ROLES = {"system", "developer", "user", "assistant", "tool", "function"}
 READ_FIELDS = {"model", "messages", "tools", "tool_choice", "response_format", "temperature"}
 RECORD_FIELDS = {"custom_id", "id", "method", "url", "response"}
-KNOWN_SETTINGS = set(CompletionCreateParamsBase.__annotations__)
 # Settings shiftlock can't replay, with the values that change nothing. It reads one whole answer per call, prices
 # calls at the standard tier (the cost cap depends on it), and must not add test runs to the provider's stored logs.
 UNREPLAYABLE: dict[str, tuple[Any, ...]] = {
@@ -208,6 +207,13 @@ def parse_record(record: Any, default_id: str) -> tuple[TestCase, str | None]:
     return case, problem
 
 
+@cache
+def known_settings() -> frozenset[str]:
+    from openai.types.chat.completion_create_params import CompletionCreateParamsBase  # takes a second to load
+
+    return frozenset(CompletionCreateParamsBase.__annotations__)
+
+
 def split_settings(body: dict[str, Any], max_tokens_field: str, is_request: bool) -> tuple[dict[str, Any], list[str]]:
     """Split the remaining fields into settings to send as logged and names shiftlock can't replay.
 
@@ -223,7 +229,7 @@ def split_settings(body: dict[str, Any], max_tokens_field: str, is_request: bool
         if name in UNREPLAYABLE:
             if value not in UNREPLAYABLE[name]:
                 not_replayed.append(name)
-        elif is_request or name in KNOWN_SETTINGS:
+        elif is_request or name in known_settings():
             settings[name] = value
         else:
             not_replayed.append(name)
