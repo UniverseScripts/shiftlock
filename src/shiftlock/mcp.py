@@ -20,7 +20,7 @@ import jsonschema
 
 from shiftlock import __version__
 from shiftlock.errors import ShiftlockError
-from shiftlock.security import redact
+from shiftlock.security import clean_lines, redact
 
 MODERN_VERSION = "2026-07-28"
 LEGACY_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
@@ -180,7 +180,7 @@ class Server:
         except Exception as error:
             logger.exception("tool %s failed", tool.name)
             text = f"Unexpected error in shiftlock: {type(error).__name__}: {error}"
-        return success(request_id, content=[{"type": "text", "text": redact(text)}], isError=failed)
+        return success(request_id, content=[{"type": "text", "text": clean_lines(redact(text))}], isError=failed)
 
     def _answer_call(self, message: Message, target: TextIO) -> None:
         reply = self.answer(message)
@@ -222,7 +222,7 @@ def failure(request_id: RequestId | None, code: int, message: str, data: Message
 def serve_stdio(server: Server) -> None:
     source, target = cast(io.TextIOWrapper, sys.stdin), cast(io.TextIOWrapper, sys.stdout)
     source.reconfigure(encoding="utf-8", errors="replace")
-    target.reconfigure(encoding="utf-8", newline="\n")
+    target.reconfigure(encoding="utf-8", errors="replace", newline="\n")
     # Only protocol messages may reach standard output, so a stray print goes to the log.
     with contextlib.redirect_stdout(sys.stderr):
         server.serve(source, target)

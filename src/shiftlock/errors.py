@@ -11,6 +11,7 @@ class ExitCode(IntEnum):
     IMPORT_ERROR = 11
     AUTH_ERROR = 12
     PROVIDER_ERROR = 13
+    STOPPED = 14
     UNEXPECTED_ERROR = 20
 
 
@@ -20,6 +21,10 @@ class ShiftlockError(Exception):
 
 class ConfigError(ShiftlockError):
     exit_code = ExitCode.CONFIG_ERROR
+
+
+class StoppedError(ShiftlockError):
+    exit_code = ExitCode.STOPPED
 
 
 class SuiteImportError(ShiftlockError):

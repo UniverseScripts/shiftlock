@@ -36,18 +36,17 @@ def _mask(match: re.Match[str]) -> str:
     return "[REDACTED]"
 
 
-class RedactingFilter(logging.Filter):
-    def filter(self, record: logging.LogRecord) -> bool:
-        record.msg = redact(record.getMessage())
-        record.args = None
-        return True
+class SafeFormatter(logging.Formatter):
+    """For the whole entry: a traceback ends with the error's text, and that can hold a key."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        return clean_lines(redact(super().format(record)))
 
 
 def configure_logging(verbose: bool, debug: bool) -> None:
     level = logging.DEBUG if debug else logging.INFO if verbose else logging.WARNING
     handler = logging.StreamHandler()
-    handler.addFilter(RedactingFilter())
-    handler.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
+    handler.setFormatter(SafeFormatter("%(levelname)s %(name)s: %(message)s"))
     root = logging.getLogger()
     root.handlers = [handler]
     root.setLevel(level)
@@ -76,7 +75,11 @@ def make_private_directory(path: Path) -> Path:
 
 def clean(text: str) -> str:
     """Text from files can hold control characters that would change what the terminal shows."""
-    return "".join(character if character.isprintable() else "?" for character in text)
+    return "".join(character if character.isprintable() else " " if character.isspace() else "?" for character in text)
+
+
+def clean_lines(text: str) -> str:
+    return "\n".join(map(clean, text.split("\n")))
 
 
 def make_room_for(path: Path) -> None:

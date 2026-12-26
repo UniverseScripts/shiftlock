@@ -324,9 +324,10 @@ Exit codes:
 - `2` conditional
 - `3` inconclusive
 - `4` cost cap reached
-- `10` and above: errors
+- `10` and above: errors, or nothing was tested
 
-`--fail-on` chooses which verdicts fail CI.
+`--fail-on` chooses which verdicts fail CI. There, nobody can answer the question about the cost: use `--yes`.
+Output that goes to a file or another program is UTF-8.
 
 ## Cost
 
