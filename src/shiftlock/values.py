@@ -7,7 +7,7 @@ from collections.abc import Collection, Iterable, Iterator
 from itertools import chain
 from typing import Any
 
-from shiftlock.domain import Completion
+from shiftlock.domain import Completion, read_json
 
 CODE_FENCE = re.compile(r"\s*```\w*\n(.*)\n\s*```\s*", re.DOTALL)
 MAX_LABEL_WORDS = 3
@@ -38,8 +38,8 @@ def content_of(answer: Completion) -> Content | None:
         return tuple(sorted(call.name for call in answer.tool_calls)), by_tool
     fenced = CODE_FENCE.fullmatch(answer.text or "")
     try:
-        parsed = json.loads(fenced[1] if fenced else answer.text or "")
-    except (ValueError, RecursionError):
+        parsed = read_json(fenced[1] if fenced else answer.text or "")
+    except ValueError:
         return None
     return ("json", parsed) if isinstance(parsed, dict | list) else None
 

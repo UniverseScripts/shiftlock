@@ -12,7 +12,7 @@ from typing import Any
 from jsonschema import Draft202012Validator, SchemaError
 from pydantic import ValidationError
 
-from shiftlock.domain import Completion, Outcome, TestCase, ToolCall
+from shiftlock.domain import Completion, Outcome, TestCase, ToolCall, UnreadableError, read_json
 from shiftlock.errors import SuiteImportError
 
 ROLES = {"system", "developer", "user", "assistant", "tool", "function"}
@@ -40,7 +40,7 @@ OTHER_NUMBER = re.compile(
 )
 
 
-class BadLineError(ValueError):
+class BadLineError(UnreadableError):
     """What is wrong with a line, in words that don't repeat the user's data."""
 
 
@@ -100,18 +100,10 @@ def numbered_lines(path: Path) -> Iterator[tuple[int, str | bytes]]:
             yield from ((number, line) for number, line in enumerate(file, start=1) if line.strip())
 
 
-def read_json(text: str | bytes) -> Any:
-    return json.loads(text, parse_constant=refuse)
-
-
-def refuse(constant: str) -> None:
-    raise BadLineError(f"{constant} is not JSON")
-
-
 def in_one_line(error: Exception) -> str:
     """What went wrong. Python and pydantic would quote the user's data."""
     match error:
-        case BadLineError():
+        case UnreadableError():
             return str(error)
         case UnicodeDecodeError():
             return "not saved as UTF-8"
@@ -128,7 +120,7 @@ def read_batch_results(path: Path) -> dict[str, Any]:
         try:
             record = read_json(line)
             responses[str(record["custom_id"])] = record["response"]
-        except (ValueError, KeyError, TypeError, RecursionError):
+        except (ValueError, KeyError, TypeError):
             raise SuiteImportError(f"{path} isn't a result file of the Batch API: see line {line_number}") from None
     return responses
 
@@ -258,7 +250,7 @@ def reply_in(text: str) -> dict[str, Any]:
     """A text column holds the whole reply as JSON, or only the model's words, which can be JSON too."""
     try:
         reply = read_json(text)
-    except (ValueError, RecursionError):
+    except ValueError:
         reply = None
     if isinstance(reply, dict) and ("choices" in reply or reply.get("role") == "assistant"):
         return reply
@@ -309,15 +301,7 @@ def parse_call(call: dict[str, Any]) -> ToolCall:
     raw_arguments = call.get("arguments") or ""
     if not isinstance(raw_arguments, str):
         raw_arguments = json.dumps(raw_arguments)
-    return ToolCall(name=call["name"], arguments=parse_arguments(raw_arguments), raw_arguments=raw_arguments)
-
-
-def parse_arguments(raw_arguments: str) -> dict[str, Any] | None:
-    try:
-        arguments = read_json(raw_arguments or "{}")
-    except (ValueError, RecursionError):
-        return None
-    return arguments if isinstance(arguments, dict) else None
+    return ToolCall.read(call["name"], raw_arguments)
 
 
 def contains_personal_data(logged: Any) -> bool:

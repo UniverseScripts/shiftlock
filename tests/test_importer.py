@@ -255,6 +255,12 @@ def test_an_odd_line_costs_that_line_and_is_named(tmp_path: Path, odd: bytes) ->
     assert ("not saved as UTF-8" in issue) is (b"\xe9" in odd)
 
 
+def test_the_import_says_why_a_line_is_not_read(tmp_path: Path) -> None:
+    (tmp_path / "log.jsonl").write_bytes(b"\n".join([GOOD_LINE, b"[" * 100_000, b"[NaN]"]))
+    result = import_openai_jsonl(tmp_path / "log.jsonl")
+    assert result.issues == ["line 2: nested too deeply", "line 3: NaN is not JSON"]
+
+
 @pytest.mark.parametrize("body", [{"response_format": {"type": "json_schema", "json_schema": None}}, {"metadata": "a"}])
 def test_an_odd_setting_is_left_to_the_api(tmp_path: Path, body: dict[str, object]) -> None:
     result = import_openai_jsonl(write_lines(tmp_path / "log.jsonl", [{"body": BODY | body}, BODY | body]))

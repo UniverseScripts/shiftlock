@@ -19,6 +19,7 @@ from typing import Any, TextIO, cast
 import jsonschema
 
 from shiftlock import __version__
+from shiftlock.domain import read_json
 from shiftlock.errors import ShiftlockError
 from shiftlock.security import clean_lines, redact
 
@@ -93,8 +94,8 @@ class Server:
             if not line.strip():
                 continue
             try:
-                message = json.loads(line, parse_constant=refuse)
-            except (ValueError, RecursionError):
+                message = read_json(line)
+            except ValueError:
                 self._send(target, failure(None, PARSE_ERROR, "This line is not valid JSON."))
                 continue
             if is_request(message) and message["method"] == "tools/call" and "id" in message:
@@ -193,10 +194,6 @@ class Server:
         with self._writing, contextlib.suppress(BrokenPipeError, ValueError):
             target.write(json.dumps(message, ensure_ascii=False) + "\n")
             target.flush()
-
-
-def refuse(constant: str) -> None:
-    raise ValueError(f"{constant} is not JSON")
 
 
 def is_request_id(value: Any) -> bool:

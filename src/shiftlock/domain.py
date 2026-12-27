@@ -1,10 +1,14 @@
+import json
+from collections.abc import Iterable
 from enum import StrEnum
-from typing import Any
+from typing import Any, Self
 
 from pydantic import BaseModel, model_validator
 
 RULE_VERSION = "v1"
 REJECTED_REQUEST_CODES = {400, 422}
+MOST_LEVELS = 100  # of lists and objects within each other. Python gives up a comparison at some hundred
+TOO_DEEP = "nested too deeply"
 
 
 class Role(StrEnum):
@@ -34,6 +38,36 @@ class Decision(StrEnum):
     CONDITIONAL = "conditional"
     NO_GO = "no-go"
     INCONCLUSIVE = "inconclusive"
+
+
+class UnreadableError(ValueError):
+    """Why this JSON can't be used. The message never quotes it."""
+
+
+def read_json(text: str | bytes) -> Any:
+    """Raises a ValueError for all that isn't JSON or that nobody could compare, as from a model that got stuck."""
+    try:
+        value = json.loads(text, parse_constant=refuse)
+    except (json.JSONDecodeError, UnicodeDecodeError, UnreadableError):
+        raise
+    except RecursionError:
+        raise UnreadableError(TOO_DEEP) from None
+    except ValueError:
+        raise UnreadableError("a number with too many digits") from None
+    level = [value]
+    for _ in range(MOST_LEVELS + 1):
+        level = [item for one in level if isinstance(one, dict | list) for item in items_of(one)]
+        if not level:
+            return value
+    raise UnreadableError(TOO_DEEP)
+
+
+def items_of(value: dict[str, Any] | list[Any]) -> Iterable[Any]:
+    return value.values() if isinstance(value, dict) else value
+
+
+def refuse(constant: str) -> None:
+    raise UnreadableError(f"{constant} is not JSON")
 
 
 def whole_characters(value: Any) -> Any:
@@ -66,6 +100,16 @@ class ToolCall(Storable):
     name: str
     arguments: dict[str, Any] | None
     raw_arguments: str
+
+    @classmethod
+    def read(cls, name: str, raw_arguments: str) -> Self:
+        """`arguments` is None if they are no JSON object that can be used."""
+        try:
+            arguments = read_json(raw_arguments or "{}")
+        except ValueError:
+            arguments = None
+        found = arguments if isinstance(arguments, dict) else None
+        return cls(name=name, arguments=found, raw_arguments=raw_arguments)
 
 
 class Completion(Storable):

@@ -274,8 +274,8 @@ def test_a_model_that_repeats_itself_fails_a_check_and_not_the_run(text: str, as
     case = TestCase(id="c", messages=[], response_format=asked)
     found = evaluate(case, result(completion(text)), [completion('{"total": 12}')], [])
     checks = {name: (passed, detail) for name, _, passed, detail in found}
-    problem = "not JSON that can be read: a number is too long, or it is nested too deeply"
-    assert checks["json_valid"] == (False, problem)
+    problem = "nested too deeply" if "[" in text else "a number with too many digits"
+    assert checks["json_valid"] == (False, f"not JSON that can be read: {problem}")
 
 
 def test_null_is_an_answer_that_a_schema_can_allow() -> None:
