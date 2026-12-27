@@ -108,6 +108,7 @@ def test_fix_sets_and_removes_settings_without_touching_the_logged_case() -> Non
     logged = logged_case(settings={"stop": ["END"], "seed": 7})
     fixed = apply_fix(logged, fix(set={"reasoning_effort": "none"}, remove=["stop"]))
     assert fixed.settings == {"seed": 7, "reasoning_effort": "none"}
+    assert fixed.taken_away == {"stop": ["END"]}
     assert logged.settings == {"stop": ["END"], "seed": 7}
 
 
@@ -352,7 +353,7 @@ def test_the_new_limit_has_the_name_of_the_one_that_was_too_low() -> None:
     label = logged_case(id="label", max_tokens=5, max_tokens_field="max_tokens")
     cases = [logged_case(id="letter", max_tokens=None), label]
     suggestion = suggest_fix("gpt-4.1", [], cases, cut_off={"letter", "label"})
-    assert suggestion is not None and suggestion.fix == fix(set={"max_tokens": 1024})
+    assert suggestion is not None and suggestion.fix == fix(set={"max_tokens": 2048})
 
 
 def test_a_higher_limit_joins_the_other_changes() -> None:

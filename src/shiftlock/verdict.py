@@ -4,7 +4,15 @@ from collections import defaultdict
 from collections.abc import Callable
 from statistics import median
 
-from shiftlock.checks import SCHEMA_READABLE, SILENT_ON_CONTENT, WHOLE_ANSWERS, hit_our_limit, kind_of
+from shiftlock.checks import (
+    LOGPROBS,
+    SCHEMA_READABLE,
+    SILENT_ON_CONTENT,
+    STOP_WORDS,
+    WHOLE_ANSWERS,
+    hit_our_limit,
+    kind_of,
+)
 from shiftlock.config import Thresholds
 from shiftlock.domain import (
     CaseResult,
@@ -21,6 +29,11 @@ from shiftlock.domain import (
 
 MAX_NAMED_FAILURES = 3
 ANOTHER_ANSWER = {"same_label_as_baseline", "same_tools_as_baseline", "same_values_as_baseline"}
+FOR_YOUR_CODE = {
+    STOP_WORDS: "got an answer that goes on after one of your stop words, because the new model doesn't get them: {}. "
+    "Cut the text there in your code",
+    LOGPROBS: "ask for logprobs, and the new model gives none: {}. Does your code read them?",
+}
 Measure = Callable[[list[CaseResult]], float | None]
 
 
@@ -104,7 +117,8 @@ def decide(
             for result in results_by_case[case_id]
             if result.role is Role.CANDIDATE and result.completion.error
         )
-        accepted = "" if rejected & unanswered else " the baseline accepted"
+        answered = {one.case_id for one in results if one.role is Role.BASELINE and is_reply(one.completion)}
+        accepted = " the baseline accepted" if rejected <= answered else ""
         reasons.append(f"candidate rejected {len(rejected)} of {len(cases)} request(s){accepted}, e.g. {example}")
     if failed_checks:
         reasons.append(
@@ -130,7 +144,7 @@ def decide(
         reasons.append(
             f"{len(lost)} of {len(cases)} request(s) got no answer from the candidate {name_lost(lost, new)}"
         )
-    if alone := sorted(unanswered - cut_off_by_us):
+    if alone := sorted(unanswered - cut_off_by_us - rejected):
         reasons.append(
             f"{len(alone)} of {len(cases)} request(s) have no answer from the old model {name_lost(alone, old)}. "
             "Only the format and your own rules were checked for them"
@@ -148,13 +162,20 @@ def decide(
             f"{error_rate:.0%} of calls to the {worst.value} failed (limit {thresholds.max_error_rate:.0%}), "
             f"e.g. {lost_call.completion.error}"
         )
-    another_answer = [failure for failure in advisory_regressions if failure.rpartition(": ")[2] in ANOTHER_ANSWER]
-    if changed := sorted({failure.rpartition(": ")[0] for failure in another_answer}):
+    concerned: dict[str, list[str]] = defaultdict(list)
+    for failure in advisory_regressions:
+        case_id, _, check_name = failure.rpartition(": ")
+        concerned[check_name].append(case_id)
+    if changed := sorted({case_id for check_name in ANOTHER_ANSWER for case_id in concerned[check_name]}):
         reasons.append(
             f"{len(changed)} of {len(cases)} request(s) got another value, label or tool call: {name_some(changed)}. "
             "The report shows the old and the new ones"
         )
-    if others := [failure for failure in advisory_regressions if failure not in another_answer]:
+    for check_name, told in FOR_YOUR_CODE.items():
+        if names_of := concerned[check_name]:
+            reasons.append(f"{len(names_of)} of {len(cases)} request(s) {told.format(name_some(names_of))}")
+    told_already = ANOTHER_ANSWER | FOR_YOUR_CODE.keys()
+    if others := [failure for failure in advisory_regressions if failure.rpartition(": ")[2] not in told_already]:
         reasons.append(f"{len(others)} advisory check(s) regressed: {name_some(others)}")
     if cost_change is not None and cost_change > thresholds.max_cost_increase:
         reasons.append(f"cost up {cost_change:.0%} (limit {thresholds.max_cost_increase:.0%})")

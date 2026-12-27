@@ -179,7 +179,7 @@ def health(
     everything = [item for group in comparisons.values() for item in group]
     if any(item.alarms for item in everything):
         raise typer.Exit(ExitCode.NO_GO)
-    in_doubt = any(item.unsure or item.too_much_left_out for item in everything)
+    in_doubt = any(item.unsure or item.too_much_left_out or item.has_far_fewer for item in everything)
     compared = any(item.fields for item in everything)
     raise typer.Exit(ExitCode.GO if compared and not in_doubt else ExitCode.INCONCLUSIVE)
 

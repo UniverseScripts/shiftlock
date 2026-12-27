@@ -27,6 +27,7 @@ REQUEST_FIELDS = {
     "max_tokens_field",
     "settings",
 }
+SENDER = {"user", "safety_identifier", "prompt_cache_key"}  # settings that say who asks, and not what
 
 
 class SavedAnswer(BaseModel):
@@ -38,8 +39,12 @@ class SavedAnswer(BaseModel):
 
 
 def fingerprint(case: TestCase) -> str:
-    """The same for the same logged request, whatever its case is called and whatever shiftlock's own limits are."""
+    """The same for the same question, whoever asks it, whatever its case is called and whatever shiftlock's limits are.
+
+    A later version has to find what an earlier one saved: nobody can ask a model again that is gone.
+    """
     request = case.model_dump(include=REQUEST_FIELDS)
+    request["settings"] = {name: value for name, value in case.settings.items() if name not in SENDER}
     return hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
 
 

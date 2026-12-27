@@ -333,6 +333,43 @@ def test_a_code_fence_that_is_gone_is_no_go(run: Run) -> None:
     assert "code fence" in report()
 
 
+GOES_ON = "request(s) got an answer that goes on after one of your stop words, because the new model doesn't get them: "
+
+
+@pytest.mark.parametrize("stop", ["Customer:", ["Customer:"], ["###", "\n\nCustomer:"]])
+def test_an_answer_that_goes_on_after_a_removed_stop_word_is_named(run: Run, stop: object) -> None:
+    """The new model refuses `stop`. Nothing cuts its text off any more, so the app would send an invented reply."""
+    invented = f"{LETTER}\n\nCustomer: And my other order?"
+    cases = [text("a", settings={"stop": stop}), text("b", settings={"stop": stop}), request("c")]
+    old = {"a": LETTER, "b": LETTER, "c": '{"intent": "refund"}'}
+    result = run(cases, old, old | {"a": [LETTER, invented, LETTER, invented]}, "fix: {remove: [stop]}\n")
+    as_sent, with_fix = result.output.split("With your fix (remove stop): ")
+    assert with_fix.startswith("CONDITIONAL") and f"1 of 3 {GOES_ON}a. Cut the text there in your code" in with_fix
+    assert "stop word" not in as_sent and "Customer" not in result.output
+    assert "advisory" not in with_fix, "it is told once"
+    assert "it goes on after" in report()
+
+
+@pytest.mark.parametrize("stop", ["\n", ["\n", "END"]])
+def test_an_answer_that_ends_where_the_stop_word_would_be_is_fine(run: Run, stop: object) -> None:
+    cases, rule = [text("a", settings={"stop": stop}), text("b", settings={"stop": stop})], "fix: {remove: [stop]}\n"
+    assert run(cases, "spam", "spam\n", rule).output.split("With your fix (remove stop): ")[1].startswith("GO")
+    assert GOES_ON in run(cases, "spam", "spam\nIt offers money.", rule).output
+    marked = [text(name, settings={"stop": "END\n"}) for name in ("a", "b")]
+    assert GOES_ON in run(marked, "spam ", "spam END\n", rule).output, "the app would show that word"
+
+
+def test_an_app_that_asks_for_logprobs_has_to_do_without_them(run: Run) -> None:
+    settings = {"logprobs": True, "top_logprobs": 3}
+    cases = [text("a", settings=settings), text("b", settings=settings), text("c", settings={"logprobs": False})]
+    result = run(cases, "spam", "spam", "fix: {remove: [logprobs, top_logprobs]}\n")
+    as_sent, with_fix = result.output.split("With your fix (remove logprobs, remove top_logprobs): ")
+    assert with_fix.startswith("CONDITIONAL"), result.output
+    told = "2 of 3 request(s) ask for logprobs, and the new model gives none: a, b. Does your code read them?"
+    assert told in with_fix
+    assert "logprobs" not in as_sent
+
+
 BILLING, REFUNDS = "Billing and payment problems", "Refunds and returned goods"
 
 

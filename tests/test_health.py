@@ -638,6 +638,78 @@ def test_a_small_change_in_few_records_is_not_shown() -> None:
     assert result.exit_code == ExitCode.GO and "Nothing went empty or took over" in result.output, result.output
 
 
+FEWER = "Only {} records a {} since then, before that {}. Does your app skip answers that it can't read?"
+
+
+def test_far_fewer_records_a_day_are_no_all_clear() -> None:
+    """The app skips every answer that it can't read. Those that it saves are fine."""
+    records = [record for number, record in enumerate(saved(good, good, days=60)) if number < 60 or number % 4 == 0]
+    result = check(records)
+    assert result.exit_code == ExitCode.INCONCLUSIVE, result.output
+    assert "Nothing went empty or took over" in result.output and FEWER.format("0.3", "day", "1.0") in result.output
+
+
+def test_half_as_many_records_a_day_can_be_chance() -> None:
+    records = [record for number, record in enumerate(saved(good, good, days=60)) if number < 60 or number % 2 == 0]
+    result = check(records)
+    assert result.exit_code == ExitCode.GO and "records a day" not in result.output, result.output
+    result = check([*records[:60], *saved(good, good, days=60)])  # exactly two a day before and one after
+    assert result.exit_code == ExitCode.GO and "records a day" not in result.output, result.output
+
+
+def test_what_the_app_saves_months_later_says_nothing_about_the_switch() -> None:
+    def later(week: int) -> dict[str, Any]:
+        return good(week) | {"created_at": str(CHANGE + dt.timedelta(days=60 + 7 * week))}
+
+    result = check(saved(good, good, days=60) + [later(week) for week in range(40)])
+    assert result.exit_code == ExitCode.GO and "records a day" not in result.output, result.output
+
+
+def test_nights_without_a_new_record_count_as_days() -> None:
+    records = saved(good, good, days=20)
+    every_night(records)
+    for night in range(20, 60):
+        rows = [record | {"created_at": None} for record in records]
+        write(f"nights/{CHANGE + dt.timedelta(days=night)}.json", rows)
+    result = health("nights", "--since", str(CHANGE))
+    assert result.exit_code == ExitCode.INCONCLUSIVE, result.output
+    assert "20 records before and 20 after" in result.output and FEWER.format("0.3", "day", "1.0") in result.output
+
+
+def test_a_weekend_says_nothing_about_the_records_a_day() -> None:
+    def day(number: int, count: int) -> Records:
+        date = str(CHANGE + dt.timedelta(days=number))
+        return [{"created_at": date, "summary": f"Text {number} {n}"} for n in range(count)]
+
+    before = [record for number in range(-40, 0) for record in day(number, 20)]
+    result = check(before + [record for number in range(6) for record in day(number, 3)])
+    assert result.exit_code == ExitCode.GO and "records a day" not in result.output, result.output
+    result = check(before + [record for number in range(7) for record in day(number, 3)])
+    assert result.exit_code == ExitCode.INCONCLUSIVE, result.output
+    assert FEWER.format("3.0", "day", "20") in result.output
+
+
+def test_the_first_file_may_hold_the_whole_past() -> None:
+    records = saved(good, good, days=40)
+    every_night(records)
+    for night in range(30):
+        Path(f"nights/{records[night]['created_at'][:10]}.json").unlink()
+    result = health("nights", "--since", str(CHANGE))
+    assert result.exit_code == ExitCode.GO, result.output
+    assert "40 records before and 40 after, up to 2026-12-01, by the days in the names" in result.output
+
+
+def test_in_a_folder_a_file_with_far_fewer_records_is_named() -> None:
+    Path("data").mkdir()
+    records = saved(good, good, days=60)
+    Path("data/good.json").write_text(json.dumps(records), encoding="utf-8")
+    Path("data/fewer.json").write_text(json.dumps(records[:60] + records[60::4]), encoding="utf-8")
+    result = health("data", "--since", str(CHANGE))
+    assert result.exit_code == ExitCode.INCONCLUSIVE, result.output
+    assert "Nothing went empty or took over in good.json (" in result.output
+    assert "fewer.json: 60 records before and 15 after" in result.output and "Only 0.3 records a day" in result.output
+
+
 def test_a_job_that_saves_once_a_week_can_be_compared() -> None:
     def weekly(before: int, after: int) -> Records:
         days = {number: CHANGE + dt.timedelta(weeks=number) for number in range(-before, after)}
@@ -645,11 +717,14 @@ def test_a_job_that_saves_once_a_week_can_be_compared() -> None:
 
     result = check(weekly(40, 20))
     assert result.exit_code == ExitCode.NO_GO, result.output
-    assert "14 records in the 98 days before and 14 in the 92 days after, by `created_at`" in result.output
+    counts = "14 records in the 98 days before and 14 in the 92 days after, up to 2027-01-22, by `created_at`"
+    assert counts in result.output
     result = check(weekly(40, 9))
     assert result.exit_code == ExitCode.INCONCLUSIVE, result.output
     assert "Before and after 2026-10-23:\n9 record(s) since then and 14 before" in result.output
     assert "Nothing was saved since then, after 14 record(s) in the 98 days before" in check(weekly(40, 0)).output
+    result = check(weekly(40, 40)[:40] + weekly(40, 40)[40::3])
+    assert FEWER.format("1.5", "month", "4.3") in result.output, result.output
 
 
 def test_records_from_more_than_a_year_ago_are_no_comparison() -> None:
@@ -731,11 +806,12 @@ def test_a_long_value_is_cut() -> None:
     assert "with this request" not in result.output
 
 
-def every_night(records: Records) -> None:
-    """The app saves all its records again, in a file of that day."""
-    for last in range(1, len(records) + 1):
-        day = records[last - 1]["created_at"][:10]
-        write(f"nights/{day}.json", [record | {"created_at": None} for record in records[:last]])
+def every_night(records: Records, moving: Callable[[int, int], dict[str, Any]] = lambda age, night: {}) -> None:
+    """The app saves all its records again, in a file of that day. Some fields may be other ones every night."""
+    for night, newest in enumerate(records):
+        known = enumerate(records[: night + 1])
+        rows = [record | {"created_at": None} | moving(night - number, night) for number, record in known]
+        write(f"nights/{newest['created_at'][:10]}.json", rows)
 
 
 def test_old_records_that_are_saved_again_hide_no_break() -> None:
@@ -755,6 +831,151 @@ def test_healthy_data_that_are_saved_again_every_night_are_quiet() -> None:
     assert result.exit_code == ExitCode.GO, result.output
     assert "Nothing went empty or took over in 4 field(s)." in result.output
     assert "20 records before and 20 after" in result.output
+
+
+def counters(age: int, night: int) -> dict[str, Any]:
+    stats = {"views": f"{night}", "seen": f"{night + 2} hours ago", "read": age > 3}
+    return {"points": 3 * night, "stats": stats, "state": f"Checked on {CHANGE + dt.timedelta(days=night)}"}
+
+
+def test_old_records_whose_counters_move_hide_no_break() -> None:
+    """The points of every record are other ones every night. Its texts aren't."""
+    every_night(saved(good, lambda number: good(number) | {"label": None}, days=20), counters)
+    result = health("nights", "--since", str(CHANGE))
+    assert result.exit_code == ExitCode.NO_GO, result.output
+    assert "label: empty in 0% -> 100%" in result.output and "20 records before and 20 after" in result.output
+    copies = "590 more since then had been saved on an earlier day with the same texts, so they were left out."
+    assert copies in result.output
+
+
+def test_healthy_data_whose_counters_move_are_quiet() -> None:
+    every_night(saved(good, good, days=20), counters)
+    result = health("nights", "--since", str(CHANGE))
+    assert result.exit_code == ExitCode.GO, result.output
+    assert "20 records before and 20 after" in result.output
+
+
+def test_a_record_with_another_text_counts_again() -> None:
+    """Every record is open for four nights, then it's closed."""
+
+    def state(age: int, night: int) -> dict[str, Any]:
+        return {"points": night, "state": "open" if age < 4 else "closed"}
+
+    every_night(saved(good, lambda number: good(number) | {"label": None}, days=20), state)
+    result = health("nights", "--since", str(CHANGE))
+    assert result.exit_code == ExitCode.NO_GO, result.output
+    assert "36 records before and 40 after" in result.output and "label: empty in 0% -> 90%" in result.output
+
+
+def test_a_file_with_only_a_part_of_the_records_makes_no_old_one_new() -> None:
+    records = saved(good, lambda number: good(number) | {"label": None}, days=20)
+    every_night(records)
+    night = CHANGE + dt.timedelta(days=5)
+    write(f"nights/{night}.json", [record | {"created_at": None} for record in records[22:26]])
+    result = health("nights", "--since", str(CHANGE))
+    assert result.exit_code == ExitCode.NO_GO, result.output
+    assert "20 records before and 20 after" in result.output
+
+
+def dated_nights(records: Records, moving: Callable[[int], dict[str, Any]] = lambda night: {}) -> Result:
+    """All records again in the file of every night, and each of them holds its own day."""
+    for night, newest in enumerate(records):
+        rows = [record | moving(night) for record in records[: night + 1]]
+        write(f"nights/{newest['created_at'][:10]}.json", rows)
+    return health("nights", "--since", str(CHANGE), "--date-field", "created_at")
+
+
+@pytest.mark.parametrize("moving", [lambda night: {}, lambda night: {"views": 5 * night}])
+def test_a_record_with_its_own_day_counts_once_however_many_files_hold_it(
+    moving: Callable[[int], dict[str, Any]],
+) -> None:
+    result = dated_nights(saved(good, good, days=30)[:40], moving)
+    assert result.exit_code == ExitCode.INCONCLUSIVE, result.output
+    assert "10 record(s) since then and 30 before, by `created_at`" in result.output
+    assert "45 more since then stand in an earlier file too, so each counts once." in result.output
+
+
+@pytest.mark.parametrize("moving", [lambda night: {}, lambda night: {"views": 5 * night}])
+def test_a_break_in_records_with_their_own_day_is_found_among_copies(
+    moving: Callable[[int], dict[str, Any]],
+) -> None:
+    result = dated_nights(saved(good, lambda number: good(number) | {"label": None}, days=20), moving)
+    assert result.exit_code == ExitCode.NO_GO, result.output
+    assert "label: empty in 0% -> 100%" in result.output and "20 records before and 20 after" in result.output
+
+
+def test_equal_records_of_one_day_all_count_if_one_file_holds_them() -> None:
+    """Or the files of several places, with the same day in their names."""
+    for number in range(-20, 20):
+        day = str(CHANGE + dt.timedelta(days=number))
+        for place in ("asia", "europe"):
+            rows = [{"day": day, "label": "news" if number < 0 else "other"}] * 2
+            write(f"{place}/{day}.json", rows)
+            write(f"both/{place}-{day}.json", rows)
+    result = health("both", "--since", str(CHANGE), "--date-field", "day")
+    assert result.exit_code == ExitCode.NO_GO and "80 records before and 80 after" in result.output, result.output
+
+
+def ratings(rate: Callable[[int, int], dict[str, Any]], things: int = 100) -> None:
+    """The app asks about the same companies every day."""
+    for number in range(-20, 20):
+        rows = [{"company": f"Company {n}"} | rate(n, number) for n in range(things)]
+        write(f"nights/{CHANGE + dt.timedelta(days=number)}.json", rows)
+
+
+def test_labels_that_move_to_and_fro_are_no_break() -> None:
+    """Every company has three bad days a month. Most that had none before the switch have them after it."""
+    ratings(lambda n, number: {"mood": "bad" if (n + number // 3) % 10 == 0 else "good"})
+    result = health("nights", "--since", str(CHANGE))
+    assert result.exit_code == ExitCode.GO, result.output
+    assert "Nothing went empty or took over" in result.output
+
+
+def test_labels_that_never_move_again_are_no_all_clear() -> None:
+    ratings(lambda n, number: {"mood": "bad" if (n + min(number, -1) // 3) % 10 == 0 else "good"})
+    result = health("nights", "--since", str(CHANGE))
+    assert result.exit_code == ExitCode.INCONCLUSIVE, result.output
+    assert "Nothing new was saved since then" in result.output and "Does the AI step still run" in result.output
+    assert "2000 more since then had been saved on an earlier day" in result.output
+
+
+def test_numbers_that_the_app_asks_for_again_every_day_all_count() -> None:
+    """Their texts stay the same too, but nothing says that these records are old ones."""
+    ratings(lambda n, number: {"score": (n * 7 + number * 3) % 10, "sector": f"Sector {n % 4}"})
+    result = health("nights", "--since", str(CHANGE))
+    assert result.exit_code == ExitCode.GO, result.output
+    assert "2000 records before and 2000 after" in result.output
+
+    moods = lambda n, number: "bad" if (n + number // 5) % 25 else "good"  # noqa: E731  four of them move every fifth day
+    for more in (0, 1):  # one more company since the tenth day
+        for number in range(-20, 20):
+            rated = [{"score": (n * 7 + number * 3) % 10, "mood": moods(n, number)} for n in range(100 + more)]
+            rows = [{"company": f"Company {n}"} | rating for n, rating in enumerate(rated)]
+            write(f"nights/{CHANGE + dt.timedelta(days=number)}.json", rows if number > -11 else rows[:100])
+        result = health("nights", "--since", str(CHANGE))
+        assert result.exit_code == ExitCode.GO, result.output
+        assert f"{2000 + 10 * more} records before and {2000 + 20 * more} after" in result.output
+
+
+def test_the_time_of_an_answer_is_no_name() -> None:
+    for number in range(-20, 20):
+        day, moods = CHANGE + dt.timedelta(days=number), ["good", "bad", "good", "mixed" if number % 2 else "bad"]
+        rows = [{"id": n, "asked": f"{day}T12:00:{n:02}Z", "mood": moods[n % 4]} for n in range(18)]
+        write(f"nights/{day}.json", rows)
+    result = health("nights", "--since", str(CHANGE), "--field", "mood")
+    assert result.exit_code == ExitCode.GO, result.output
+    assert "360 records before and 360 after" in result.output
+
+
+def test_labels_of_a_day_are_no_names() -> None:
+    """Two answers a day, and the texts of most days are the same."""
+    for number in range(-20, 20):
+        labels = ["news", ["tool", "paper", "video", "guide", "event", "model"][number // 2 % 6]]
+        rows = [{"label": label, "score": number} for label in labels]
+        write(f"nights/{CHANGE + dt.timedelta(days=number)}.json", rows)
+    result = health("nights", "--since", str(CHANGE))
+    assert result.exit_code == ExitCode.GO, result.output
+    assert "40 records before and 40 after" in result.output
 
 
 def test_old_records_alone_are_no_all_clear() -> None:

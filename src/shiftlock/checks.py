@@ -18,6 +18,8 @@ from shiftlock.domain import (
     UnreadableError,
     read_json,
 )
+from shiftlock.providers import unsent_settings
+from shiftlock.structure import Structure, structures
 from shiftlock.values import (
     CODE_FENCE,
     Label,
@@ -33,10 +35,16 @@ from shiftlock.values import (
 WHOLE_ANSWERS = {Outcome.COMPLETE, Outcome.REFUSED}
 SILENT_ON_CONTENT = {"answered", "not_contains", "max_latency_ms", "max_cost_usd"}
 SCHEMA_READABLE = "schema_readable"
+STRUCTURE = "same_structure_as_baseline"
+STOP_WORDS = "stop_words_as_baseline"
+LOGPROBS = "logprobs_as_baseline"
+MAX_SLIPS = 0.10  # of the answers in a step: how many more of the new than of the old ones may be built in another way
 RULES_ON_TEXT = {"contains", "regex"}
 READS_THE_TEXT = {"json_valid", "same_label_as_baseline"} | RULES_ON_TEXT
 MAX_LABEL_LENGTH = 40
 MAX_NAMED_CHANGES = 5
+
+OLD_AND_NEW = (Role.BASELINE, Role.CANDIDATE)
 
 Check = tuple[str, bool, bool, str]
 
@@ -46,12 +54,14 @@ def evaluate_all(cases: list[TestCase], results: list[CaseResult], checks: list[
     old_answers = whole_answers(results, Role.BASELINE)
     labels = repeated_labels(old_answers.values())
     whole = places_of_whole_numbers(old_answers.values())
+    built = structures(cases, old_answers)
     scored: list[CheckResult] = []
     for result in results:
         case = cases_by_id[result.case_id]
         if result.completion.outcome in (Outcome.ERROR, Outcome.MISSING) or hit_our_limit(case, result.completion):
             continue
-        for name, blocking, passed, detail in evaluate(case, result, old_answers[case.id], checks, labels, whole):
+        found = evaluate(case, result, old_answers[case.id], checks, labels, whole, built.get(case.id))
+        for name, blocking, passed, detail in found:
             scored.append(
                 CheckResult(
                     case_id=result.case_id,
@@ -63,7 +73,36 @@ def evaluate_all(cases: list[TestCase], results: list[CaseResult], checks: list[
                     detail=detail,
                 )
             )
-    return scored
+    return with_slips_as_advice(scored, built)
+
+
+def with_slips_as_advice(checks: list[CheckResult], built: dict[str, Structure]) -> list[CheckResult]:
+    """One answer that is built in another way can be a slip, which the old model has as well.
+
+    It blocks if that happens often in a step, or if the code finds nothing in any of several tries of one request.
+    """
+    tries: dict[tuple[str, Role], list[CheckResult]] = defaultdict(list)
+    for check in checks:
+        if check.check == STRUCTURE:
+            tries[check.case_id, check.role].append(check)
+    blocked = {
+        name
+        for (name, _), found in tries.items()
+        if len(found) > 1 and all(one.blocking and not one.passed for one in found)
+    }
+    for step in {structure.requests for structure in built.values()}:
+        old, new = ([one.passed for name in step for one in tries[name, role]] for role in OLD_AND_NEW)
+        requests = [name for name in step if not all(one.passed for one in tries[name, Role.CANDIDATE])]
+        if len(requests) > 1 and share_failed(new) - share_failed(old) > MAX_SLIPS:
+            blocked |= step
+    return [
+        check.model_copy(update={"blocking": check.case_id in blocked}) if check.check == STRUCTURE else check
+        for check in checks
+    ]
+
+
+def share_failed(passed: list[bool]) -> float:
+    return passed.count(False) / len(passed) if passed else 0.0
 
 
 def whole_answers(results: list[CaseResult], role: Role) -> dict[str, list[Completion]]:
@@ -116,10 +155,11 @@ def evaluate(
     checks: list[CheckConfig],
     long_labels: Collection[Label] = (),
     whole_numbers: Collection[str] = (),
+    structure: Structure | None = None,
 ) -> list[Check]:
     """Every check that fits this answer. `old_answers` are all whole answers of the old model to the same request.
 
-    The last two come from its answers to all requests: `repeated_labels` and `places_of_whole_numbers`.
+    The last three come from its answers to all requests: `repeated_labels`, `places_of_whole_numbers`, `structures`.
     """
     completion = result.completion
     outcomes: list[Check] = []
@@ -132,17 +172,20 @@ def evaluate(
         parsed, error = parse_json(completion.text)
         outcomes.append(("json_valid", True, error is None, error or ""))
         content = content if error else ("json", parsed)
+        has_values = error is None
         if case.output_schema is not None:
             matches, detail = (False, "no JSON to validate") if error else schema_match(parsed, case.output_schema)
             unreadable = matches is None
             name = SCHEMA_READABLE if unreadable else "schema_match"
             outcomes.append((name, not unreadable, bool(matches), detail))
+            has_values = matches is not False
     else:
         text = (completion.text or "").strip()
         answered = completion.outcome is not Outcome.REFUSED and bool(text or completion.tool_calls)
         refused = "the model refused, or its provider broke the answer off"
         problem = refused if completion.outcome is Outcome.REFUSED else "the answer is empty"
         outcomes.append(("answered", True, answered, "" if answered else problem))
+        has_values = answered and not completion.tool_calls
         if answered and not completion.tool_calls:
             if any(kind == "json" for kind, _ in old_contents):
                 parsed, error = parse_json(completion.text)
@@ -151,6 +194,9 @@ def evaluate(
             elif result.role is Role.CANDIDATE and (labels := labels_in(old_answers, long_labels)):
                 changed = "" if text in labels else f"{shown((old_answers[0].text or '').strip())} -> {shown(text)}"
                 outcomes.append(("same_label_as_baseline", False, not changed, changed))
+    if structure and has_values:
+        fault = structure.fault_in(completion)
+        outcomes.append((STRUCTURE, not fault or fault.total, not fault, fault.problem if fault else ""))
     if case.offered_tools:
         outcomes += tool_checks(case, completion)
         if case.expected_tool_calls is None and old_answers and result.role is Role.CANDIDATE:
@@ -161,17 +207,31 @@ def evaluate(
         comparable = [values for kind, values in old_contents if kind == content[0]]
         if comparable:
             outcomes.append(("same_values_as_baseline", False, *same_values(content[1], comparable, long_labels)))
-            if content[0] == "json" and all(map(is_fenced, old_answers)) and not is_fenced(completion):
-                gone = "the old model put its JSON into a code fence (```), this one doesn't"
-                outcomes.append(("code_fence_as_baseline", False, False, gone))
+            if content[0] == "json" and (changed_fence := other_fence(completion, old_answers)):
+                outcomes.append(("code_fence_as_baseline", False, False, changed_fence))
         if changed_numbers := with_decimals(completion, whole_numbers):
             named = ", ".join(f"{place or 'the list'}: {number}" for place, number in changed_numbers.items())
             told = f"{named}, and the old model only wrote whole numbers there"
             outcomes.append(("whole_numbers_as_baseline", False, False, told))
+    if result.role is Role.CANDIDATE:
+        outcomes += without_its_settings(case, result)
     for check in checks:
         if check.kind != "max_cost_usd" or result.cost_usd is not None:
             outcomes.append((check_name(check), check.blocking, *configured_check(check, result)))
     return outcomes
+
+
+def without_its_settings(case: TestCase, result: CaseResult) -> list[Check]:
+    """A fix can take a setting away, or the provider has none like it. Then the app's code has to make up for it."""
+    failed: list[Check] = []
+    stop, text = case.taken_away.get("stop") or [], result.completion.text or ""
+    stop_words = [stop] if isinstance(stop, str) else stop
+    if passed_over := next((word for word in stop_words if word in (text if word.strip() else text.strip())), None):
+        failed.append((STOP_WORDS, False, False, f"it goes on after {shown(passed_over)}, where your app stops"))
+    unsent = case.settings if "logprobs" in unsent_settings(result.provider, case) else {}
+    if case.taken_away.get("logprobs") or unsent.get("logprobs"):
+        failed.append((LOGPROBS, False, False, "your app asks for logprobs, and the new model gives none"))
+    return failed
 
 
 def parse_json(text: str | None) -> tuple[Any, str | None]:
@@ -184,12 +244,29 @@ def parse_json(text: str | None) -> tuple[Any, str | None]:
     fenced = CODE_FENCE.fullmatch(text or "")
     if not fenced:
         return None, problem
-    _, inside = parse_json(fenced[1])
+    _, inside = parse_json(fenced["inside"])
     return None, inside or "not JSON as it stands: a code fence (```) is wrapped around it"
 
 
+def fence_of(answer: Completion) -> str | None:
+    """How the code fence around the whole answer begins, such as "```json", or None without one."""
+    fenced = CODE_FENCE.fullmatch(answer.text or "")
+    return fenced["start"] if fenced else None
+
+
 def is_fenced(answer: Completion) -> bool:
-    return CODE_FENCE.fullmatch(answer.text or "") is not None
+    return fence_of(answer) is not None
+
+
+def other_fence(answer: Completion, old_answers: list[Completion]) -> str:
+    """Code that cuts the JSON out of its code fence looks for the way in which it always began."""
+    new, usual = fence_of(answer), {fence_of(old) for old in old_answers}
+    known = sorted(start for start in usual if start)
+    if new in usual or len(known) < len(usual):
+        return ""
+    if new is None:
+        return "the old model put its JSON into a code fence (```), this one doesn't"
+    return f"the old model began its code fence with {' or '.join(known)}, this one with {new}"
 
 
 def schema_match(parsed: Any, schema: dict[str, Any]) -> tuple[bool | None, str]:

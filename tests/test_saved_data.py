@@ -108,7 +108,7 @@ def test_other_ways_to_write_a_date(write: Callable[[dt.date], str]) -> None:
     for arguments in ((), ("--date-field", "created")):
         result = health("a.csv", *arguments)
         assert result.exit_code == ExitCode.NO_GO, f"{write(CHANGE)}: {result.output} {result.exception}"
-        assert "20 records before and 20 after, by `created`" in result.output
+        assert "20 records before and 20 after, up to 2026-12-30, by `created`" in result.output
 
 
 def test_dots_say_that_the_day_comes_first() -> None:
@@ -359,6 +359,21 @@ def test_keys_with_a_time_are_read_too() -> None:
     Path("runs.json").write_text(json.dumps(runs), encoding="utf-8")
     [table], _ = read_tables(Path("runs.json"))
     assert [record["n"] for _, record in table.rows] == [6, 12, 18]
+
+
+@pytest.mark.parametrize(
+    ("in_each_file", "kept"), [([1, 1], 1), ([2, 2], 2), ([1, 2], 2), ([1, 1, 2], 2), ([1, 0, 1], 1), ([2, 1, 2], 2)]
+)
+def test_equal_records_are_new_only_if_no_earlier_file_held_as_many(in_each_file: list[int], kept: int) -> None:
+    Path("nights").mkdir()
+    for number, count in enumerate(in_each_file, start=1):
+        rows = [{"day": "2026-10-01", "label": "news"}] * count + [
+            {"day": f"2026-10-0{number}", "label": f"No. {number}"}
+        ]
+        Path(f"nights/2026-10-0{number}.json").write_text(json.dumps(rows), encoding="utf-8")
+    [table], _ = read_tables(Path("nights"), "day")
+    assert sum(fields["label"] == "news" for _, fields in table.rows) == kept
+    assert len(table.copies) == sum(in_each_file) - kept
 
 
 def test_a_number_with_hundreds_of_digits_is_no_date() -> None:

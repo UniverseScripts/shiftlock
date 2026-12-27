@@ -115,6 +115,17 @@ def advisory(case: TestCase, new: Completion, old: list[Completion], role: Role 
     return {name: detail for name, blocking, passed, detail in checks if not blocking and not passed}
 
 
+def test_a_provider_without_logprobs_gives_none() -> None:
+    def from_claude(role: Role, **settings: object) -> list[str]:
+        case = TestCase(id="c", messages=[{"role": "user", "content": "Spam?"}], settings=settings)
+        answer = result(completion("spam"), role=role).model_copy(update={"provider": "anthropic"})
+        return [name for name, _, passed, _ in evaluate(case, answer, [completion("spam")], []) if not passed]
+
+    assert from_claude(Role.CANDIDATE, logprobs=True) == ["logprobs_as_baseline"]
+    assert from_claude(Role.CANDIDATE, logprobs=False) == from_claude(Role.CANDIDATE, seed=7) == []
+    assert from_claude(Role.BASELINE, logprobs=True) == [], "that app never got any"
+
+
 def test_every_new_answer_is_compared_with_all_old_ones() -> None:
     refund, status = tool_call("refund", amount=20), tool_call("status")
     old = [completion(tool_calls=[refund, status]), completion("Which order?")]
@@ -259,6 +270,18 @@ def test_a_code_fence_that_is_gone_is_named(asked: dict[str, str] | None) -> Non
     call = tool_call("lookup_order", order_id="A-1")
     beside = completion(fenced.text, tool_calls=[call])
     assert advisory(tool_case(), completion(tool_calls=[call]), [beside]) == {}, "the app reads the call"
+
+
+def test_a_code_fence_that_begins_in_another_way_is_named() -> None:
+    """`text.split("```json")[1]` finds nothing after a bare fence, and `text.split("```")[1]` begins with "json"."""
+    case = tool_case().model_copy(update={"tools": []})
+    bare, named = (completion(start + '\n{"intent": "refund"}\n```') for start in ("```", "```json"))
+    problems = [
+        advisory(case, new, old).get("code_fence_as_baseline")
+        for new, old in ((bare, [named, named]), (named, [bare]), (bare, [named, bare]), (named, [named]))
+    ]
+    told = "the old model began its code fence with {}, this one with {}"
+    assert problems == [told.format("```json", "```"), told.format("```", "```json"), None, None]
 
 
 STUCK = {

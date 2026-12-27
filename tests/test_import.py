@@ -221,6 +221,16 @@ def test_what_differs_is_no_copy(workspace: Path) -> None:
     assert "gpt-4o (4), gpt-4o-mini (1)" in output, "the file is described as it is"
 
 
+@pytest.mark.parametrize("name", ["user", "safety_identifier", "prompt_cache_key"])
+def test_the_same_question_from_somebody_else_is_a_copy(name: str, workspace: Path) -> None:
+    """Many apps name the sender in every request. It changes nothing in the answer."""
+    write_log([line(f"r{number}", "Where is my order?", **{name: f"customer-{number}"}) for number in range(3)])
+    output = invoke("import", "log.jsonl").output
+    assert "Imported 1 case(s)" in output and "2 copies" in output
+    [kept] = load_suite(SUITES / "default.jsonl")
+    assert kept.settings == {name: "customer-0"}, "the request is still sent as it was logged"
+
+
 def test_of_copies_the_one_with_an_answer_stays(workspace: Path) -> None:
     """The app asked again because its first call had failed. Once the old model is gone, that answer is all we have."""
     message = {"message": {"role": "assistant", "content": "Tomorrow."}, "finish_reason": "stop"}
