@@ -203,7 +203,8 @@ If your model doesn't write that field, name the ones it writes with --field, or
   needs a date, or each file a date in its name. Dates can look like 2026-12-25, 12/25/2026 or 25.12.2026, or be Unix
   time. Records without a date and lines that can't be read are left out, and shiftlock says how many.
 - **The time:** the 60 days before that day and the 60 days after it, or up to a year if your app saves only now and then.
-  Each side needs at least 14 records.
+  Each side needs at least 14 records. If your app writes all its records again in every new file, only the first save of
+  each one counts. A record in which anything changed, such as a counter, is a new one.
 - **The day** comes from the models in your code and in `shiftlock.yaml` that have been shut down. You can also name the
   old model (`--model gpt-5-mini`) or the day of any other change (`--since 2026-12-11`). For a model on another host, such
   as Azure, name the day: these hosts set their own dates.
@@ -233,6 +234,7 @@ It calls no model and sends nothing. The values that it prints come from your da
 | `same_values_as_baseline` | The answer is JSON or a tool call | Advisory |
 | `same_label_as_baseline` | The old model answered with a label, such as "Positive" | Advisory |
 | `code_fence_as_baseline` | The old model always put its JSON into a code fence, which your code may look for | Advisory |
+| `whole_numbers_as_baseline` | The new model writes 48.0 in a field in which the old one only wrote numbers like 48 | Advisory |
 | `contains`, `not_contains`, `regex`, `max_latency_ms`, `max_cost_usd` | You add them in `shiftlock.yaml` | Advisory unless `blocking: true` |
 
 **Every value counts.** The three `same_…` checks compare each new answer with all answers that the old model gave to the

@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 from collections import Counter, defaultdict
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -64,9 +65,7 @@ def save_answer(file: Path, case: TestCase, result: CaseResult) -> None:
         append_private_line(file, answer.model_dump_json())
 
 
-def load_answers(target: ModelTarget) -> dict[str, list[Completion]]:
-    """The saved answers of this model, by the fingerprint of the request. A refusal only counts without any answer."""
-    answers: dict[str, list[Completion]] = defaultdict(list)
+def read_answers(target: ModelTarget) -> Iterator[SavedAnswer]:
     for file in sorted(ANSWERS.glob("*.jsonl")):
         # Not splitlines(): an answer can hold characters such as U+2028, which splitlines() takes for a line end.
         for number, line in enumerate(file.read_text(encoding="utf-8").split("\n"), start=1):
@@ -77,7 +76,14 @@ def load_answers(target: ModelTarget) -> dict[str, list[Completion]]:
             except ValidationError:
                 raise ConfigError(f"{file}: line {number} is damaged. Delete that line and keep the others.") from None
             if (answer.provider, answer.model) == (target.provider, target.model):
-                answers[answer.request].append(answer.completion)
+                yield answer
+
+
+def load_answers(target: ModelTarget) -> dict[str, list[Completion]]:
+    """The saved answers of this model, by the fingerprint of the request. A refusal only counts without any answer."""
+    answers: dict[str, list[Completion]] = defaultdict(list)
+    for answer in read_answers(target):
+        answers[answer.request].append(answer.completion)
     return {request: [one for one in given if not is_rejection(one)] or given for request, given in answers.items()}
 
 

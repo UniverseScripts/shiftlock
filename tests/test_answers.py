@@ -1,5 +1,6 @@
 """The old model's answers: saved while it runs, used after the provider has shut it down."""
 
+import datetime as dt
 import json
 from pathlib import Path
 
@@ -7,7 +8,7 @@ import pytest
 from typer.testing import CliRunner, Result
 
 from shiftlock import cli, compare
-from shiftlock.answers import ANSWERS, fingerprint
+from shiftlock.answers import ANSWERS, fingerprint, read_answers
 from shiftlock.config import load_config
 from shiftlock.domain import Completion, Decision, Outcome, TestCase
 from shiftlock.errors import ExitCode, MissingKeyError, ProviderError
@@ -111,6 +112,15 @@ def test_save_names_the_cost_and_asks_first(models: Models) -> None:
     result = CliRunner().invoke(cli.app, ["save"], input="n\n")
     assert "2 case(s), 4 call(s)" in result.output and "Worst-case cost: $" in result.output
     assert models.asked() == [] and not ANSWERS.exists()
+
+
+def test_the_saved_answers_can_be_read_with_their_day(models: Models) -> None:
+    invoke("save", "--yes")
+    config = load_config(Path("shiftlock.yaml"))
+    answers = list(read_answers(config.baseline))
+    assert [answer.request for answer in answers].count(fingerprint(request("a"))) == 2 and len(answers) == 4
+    assert {answer.saved_at.date() for answer in answers} == {dt.datetime.now(dt.UTC).date()}
+    assert list(read_answers(config.candidate)) == []
 
 
 def test_every_run_saves_into_a_file_of_its_own(models: Models) -> None:

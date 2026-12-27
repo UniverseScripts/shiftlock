@@ -4,12 +4,14 @@ import datetime as dt
 import json
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 from typer.testing import CliRunner, Result
 
 from shiftlock import cli
 from shiftlock.errors import ConfigError, ExitCode
+from shiftlock.saved_data import read_tables
 
 CHANGE = dt.date(2026, 12, 11)
 DAYS = [CHANGE + dt.timedelta(days=number) for number in range(-20, 20)]
@@ -308,3 +310,56 @@ def test_a_folder_without_data_says_what_can_be_read() -> None:
     Path("data").mkdir()
     Path("data/rows.parquet").write_text("PAR1", encoding="utf-8")
     assert "JSON, JSONL, CSV and TSV" in str(health("data").exception)
+
+
+# The records come in the order in which they were saved
+
+
+def numbers_in(name: str, rows: list[dict[str, Any]]) -> tuple[list[int], list[str]]:
+    Path(name).write_text(json.dumps(rows), encoding="utf-8")
+    [table], _ = read_tables(Path(name))
+    assert [day for day, _ in table.rows] == [time.date() for time in table.times]
+    return [record["n"] for _, record in table.rows], [f"{time:%H:%M:%S}" for time in table.times]
+
+
+@pytest.mark.parametrize(
+    ("write", "clock"),
+    [
+        (lambda hour: f"2026-12-25T{hour:02}:30:05", "{:02}:30:05"),
+        (lambda hour: f"2026-12-25 {hour:02}:30:05.250Z", "{:02}:30:05"),
+        (lambda hour: f"2026-12-25T{hour:02}:30:05-08:00", "{:02}:30:05"),
+        (lambda hour: f"20261225T{hour:02}3005Z", "{:02}:30:05"),
+        (lambda hour: f"2026-12-25 {hour:02}:30", "{:02}:30:00"),
+        (lambda hour: f"12/25/2026, {hour % 12 or 12}:30 {'PM' if hour > 11 else 'am'}", "{:02}:30:00"),
+        (lambda hour: f"Fri, 25 Dec 2026 {hour:02}:30:05 +0000", "{:02}:30:05"),
+        (lambda hour: 1_798_156_800 + hour * 3600 + 1805, "{:02}:30:05"),
+        (lambda hour: (1_798_156_800 + hour * 3600 + 1805) * 1000 + 250, "{:02}:30:05"),
+    ],
+)
+def test_the_time_of_the_day_decides_the_order(write: Callable[[int], Any], clock: str) -> None:
+    rows = [{"saved_at": write(hour), "n": hour} for hour in (20, 8, 0, 12)]
+    assert numbers_in("runs.json", rows) == ([0, 8, 12, 20], [clock.format(hour) for hour in (0, 8, 12, 20)])
+
+
+@pytest.mark.parametrize("time", ["2026-12-25", "2026-12-25T25:61:00", "2026-12-25 at noon", "2026-12-25T"])
+def test_a_day_without_a_time_that_can_be_read_is_still_a_day(time: str) -> None:
+    assert numbers_in("runs.json", [{"saved_at": time, "n": 1}]) == ([1], ["00:00:00"])
+
+
+def test_a_file_can_start_with_its_newest_record() -> None:
+    """Within one day, only the order in the file tells which one was the last."""
+    rows = [{"date": f"2026-12-{day:02}", "n": n} for n, day in enumerate((3, 3, 2, 1, 1), start=1)]
+    assert numbers_in("newest-first.json", rows)[0] == [5, 4, 3, 2, 1]
+    assert numbers_in("oldest-first.json", rows[::-1])[0] == [5, 4, 3, 2, 1]
+    assert numbers_in("one-day.json", [row | {"date": "2026-12-03"} for row in rows])[0] == [1, 2, 3, 4, 5]
+
+
+def test_keys_with_a_time_are_read_too() -> None:
+    runs = {f"2026-12-25T{hour:02}:00": [{"n": hour}] for hour in (18, 6, 12)}
+    Path("runs.json").write_text(json.dumps(runs), encoding="utf-8")
+    [table], _ = read_tables(Path("runs.json"))
+    assert [record["n"] for _, record in table.rows] == [6, 12, 18]
+
+
+def test_a_number_with_hundreds_of_digits_is_no_date() -> None:
+    assert numbers_in("runs.json", [{"date": "2026-12-25", "run": 10**400, "n": 1}]) == ([1], ["00:00:00"])
