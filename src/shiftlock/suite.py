@@ -4,9 +4,10 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from shiftlock.answers import fingerprint, logged_answer
+from shiftlock.answers import SENDER, fingerprint, logged_answer
 from shiftlock.domain import TestCase
 from shiftlock.errors import ConfigError
+from shiftlock.fix import sends
 from shiftlock.providers import unsent_settings
 from shiftlock.security import WORKSPACE, write_private_file
 
@@ -46,13 +47,19 @@ def load_suite(path: Path) -> list[TestCase]:
     return cases
 
 
+def lost_settings(case: TestCase, provider: str) -> set[str]:
+    """What this provider doesn't get of a request, if it can change the answer."""
+    lost = {name for name in unsent_settings(provider, case) if name not in case.settings or sends(case, name)}
+    return lost - SENDER
+
+
 def untested_settings(cases: list[TestCase], providers: Iterable[str] = ()) -> list[str]:
     """One line naming the logged settings that a run doesn't send, or nothing if it sends them all."""
     providers = list(providers)
     counts = Counter(
         name
         for case in cases
-        for name in {*case.not_replayed, *(name for provider in providers for name in unsent_settings(provider, case))}
+        for name in {*case.not_replayed, *(name for provider in providers for name in lost_settings(case, provider))}
     )
     if not counts:
         return []

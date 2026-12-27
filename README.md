@@ -252,6 +252,8 @@ gave `{"papers": [...]}`. That is JSON too, but your code finds nothing in it.
 - **A part is missing** if the new answer lacks a field that the old model never left out, or has null in place of a list.
 - Both block if they happen in more than one request and over 10 points more often than with the old model. Otherwise they
   are advisory, because the old model slips now and then as well.
+- If the old model gave such an excuse in some requests, and the new one gives there what other requests with the same
+  instructions got, nothing got worse.
 - A form that your prompt itself shows is fine. The check needs at least 3 requests whose old answers share most of their
   fields.
 

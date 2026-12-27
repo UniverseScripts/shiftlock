@@ -7,13 +7,16 @@ import json
 import re
 from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import cached_property
 from typing import Any
 
 from shiftlock.domain import Completion, TestCase, read_json
+from shiftlock.instructions import Instructions, instructions
 from shiftlock.values import content_of, is_nothing
 
 USUAL = 0.95  # of the old answers. The app's code may never have met what is rarer
+ROUNDING = 1e-9
 MIN_REQUESTS = 3  # with fewer, nobody can say that something is always there
 MOST_STARTS = 100  # a text full of brackets isn't worth more tries to find JSON in it
 
@@ -28,6 +31,7 @@ SHOWS_LIST = re.compile(r"\b(array|list)\b|\[", re.IGNORECASE)
 SHOWS_OBJECT = re.compile(r"\b(object|dict)\b|\{", re.IGNORECASE)
 WHOLE_LIST = re.compile(r"\bjson (array|list)\b|\b(array|list) of (json )?objects\b", re.IGNORECASE)
 WHOLE_OBJECT = re.compile(r"\bjson object\b", re.IGNORECASE)
+MAY_BE_NULL = re.compile(r"^[^\n}]*(?<!\bno.)(?<!no[nt].)(?<!never.)\bnull\b", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -48,15 +52,34 @@ class Layout:
 
 
 @dataclass(frozen=True)
-class Structure:
-    """What the old model's answers to one request share with those to the other requests of the same step."""
+class Form:
+    """What the old answers to several requests have in common."""
 
-    requests: frozenset[str]  # all of the step
+    always_json: bool
+    kinds: dict[Place, set[str]]
+    fields: set[Place]  # that several requests have
+    usual: list[Place]  # that most answers have
+    always: set[Place]  # that hardly any answer lacks
+    holds_something: bool
+    data: list[str]  # the usual fields of a whole answer, without those that are always empty
+
+
+@dataclass(frozen=True)
+class Structure:
+    """What the app's code finds in the old model's answers to one request and to those that were answered alike.
+
+    An old answer has a fault wherever a new one would have it. So the slips of two equally good models even out.
+    """
+
+    requests: frozenset[str]  # all that are measured by the same form
     always_json: bool
     kinds: dict[Place, set[str]]
     always: set[Place]  # the fields that the app can count on
-    filled: dict[Place, list[Place]]  # by the place of the object: the fields that held something in this request
-    held_something: bool
+    usual: dict[Place, list[Place]]  # by the place of the object
+    filled: dict[Place, list[Place]]  # those that held something in this request
+    there: set[Place]  # what this request had, even if there was nothing in it
+    holds_something: bool
+    data: list[str]
 
     def fault_in(self, answer: Completion) -> Fault | None:
         """What the app's code doesn't find where it always was."""
@@ -64,9 +87,15 @@ class Structure:
         if found is None:
             return Fault("no JSON in the answer", total=True) if self.always_json else None
         faults = [fault for place, value in parts_of(found) if (fault := self.fault_at(place, value))]
-        if not faults and self.held_something and holds_nothing(found):
+        if not faults and self.holds_something and self.finds_nothing(found):
             return Fault("there is nothing in the answer", total=False)
         return next((fault for fault in faults if fault.total), faults[0] if faults else None)
+
+    def finds_nothing(self, found: Any) -> bool:
+        """What the old model hardly ever wrote doesn't count: a new field can say why the others are empty."""
+        if self.data and isinstance(found, dict):
+            return all(holds_nothing(found.get(name)) for name in self.data)
+        return holds_nothing(found)
 
     def fault_at(self, place: Place, value: Any) -> Fault | None:
         kind, known = kind_of(value), self.kinds.get(place, set())
@@ -74,42 +103,135 @@ class Structure:
             return Fault(f"{in_words(place)} {kind} instead of {' or '.join(sorted(known))}", total=True)
         if not isinstance(value, dict):
             return None
-        filled = self.filled.get(place, [])
-        gone = [field for field in filled if field[-1] not in value]
-        nothing_left = len(gone) == len(filled)
-        if missing := [field for field in gone if nothing_left or field in self.always]:
+        usual, filled = self.usual.get(place, []), self.filled.get(place, [])
+        nothing_left = bool(filled) and not any(field[-1] in value for field in filled)
+        gone = [field for field in usual if field[-1] not in value]
+        missing = filled if nothing_left else [one for one in gone if one in self.always or len(gone) == len(usual)]
+        if missing:
             named = ", ".join(map(name_of, missing))
             return Fault(f"{named} {'is' if len(missing) == 1 else 'are'} missing", total=nothing_left)
-        for field in filled:
-            usual = self.kinds.get(field, set())
-            if usual and usual <= CONTAINERS and value.get(field[-1], usual) is None:
-                return Fault(f"{in_words(field)} null instead of {' or '.join(sorted(usual))}", total=False)
+        for field in [(*place, name) for name, held in value.items() if held is None]:
+            known = self.kinds.get(field, set())
+            if known and known <= CONTAINERS and field in self.there:
+                return Fault(f"{in_words(field)} null instead of {' or '.join(sorted(known))}", total=False)
         return None
 
 
-def structures(cases: Iterable[TestCase], old_answers: Mapping[str, list[Completion]]) -> dict[str, Structure]:
-    """For each request, but not if its old answers hold no JSON or if its step has too few requests."""
-    by_id = {case.id: case for case in cases}
-    texts = {name: [one for one in answers if not one.tool_calls] for name, answers in old_answers.items()}
-    found = {name: [value for one in answers if (value := json_in(one)) is not None] for name, answers in texts.items()}
-    layouts = {name: [layout_of(value) for value in values] for name, values in found.items() if values}
-    built = {}
-    for step in steps({name: names_in(answers) for name, answers in layouts.items()}):
-        if len(step) < MIN_REQUESTS:
-            continue
-        kinds, fields, always = common_to([layouts[name] for name in step])
-        for name in step:
-            said = words_of(by_id[name])
-            has_schema = by_id[name].output_schema is not None  # it says better what may be missing
-            built[name] = Structure(
-                requests=frozenset(step),
-                always_json=sum(len(found[one]) for one in step) >= USUAL * sum(len(texts[one]) for one in step),
-                kinds={} if has_schema else accept_what_is_shown(kinds, said),
-                always=set() if has_schema else asked_for(always, said),
-                filled=filled_fields(layouts[name], fields),
-                held_something=2 * sum(map(holds_nothing, found[name])) < len(found[name]),
-            )
-    return built
+def structures(
+    cases: Iterable[TestCase],
+    old_answers: Mapping[str, list[Completion]],
+    new_answers: Mapping[str, list[Completion]],
+) -> dict[str, Structure]:
+    """For each request, if enough requests were answered in the same form.
+
+    That is the form of its own old answers. But if the new model gives what more requests with the same instructions
+    got, and the old answers held nothing of it, then it was the old model that slipped.
+    """
+    log = Log(cases, old_answers)
+    chosen = {name: found for name in log.old if (found := log.choose(name, new_answers.get(name, [])))}
+    alike: dict[int, set[str]] = defaultdict(set)
+    for name, (number, _) in chosen.items():
+        alike[number].add(name)
+    return {name: replace(one, requests=frozenset(alike[number])) for name, (number, one) in chosen.items()}
+
+
+@dataclass(frozen=True)
+class OldAnswers:
+    """To one request, without the tool calls."""
+
+    count: int
+    data: list[Any]  # the JSON in them
+    layouts: list[Layout]
+
+    @property
+    def hold_something(self) -> bool:
+        return not all(map(holds_nothing, self.data))
+
+    def hold_some_of(self, form: Form) -> bool:
+        """Most of them. A text where its answers have a list is nothing that the app's code could read there."""
+        return 2 * sum(holds_some_of(layout, form) for layout in self.layouts) > len(self.layouts)
+
+
+def holds_some_of(layout: Layout, form: Form) -> bool:
+    """A list or an object alone is nothing yet: there can be anything in it."""
+    values = [(place, kind) for place, kind in layout.kinds if kind not in CONTAINERS and place not in layout.empty]
+    return any(kind in form.kinds.get(place, ()) and field_of(place) in form.usual for place, kind in values)
+
+
+def field_of(place: Place) -> Place:
+    return field_of(place[:-1]) if place[-1:] == (ITEM,) else place
+
+
+class Log:
+    """The forms in which the old model answered. They have numbers."""
+
+    def __init__(self, cases: Iterable[TestCase], answers: Mapping[str, list[Completion]]) -> None:
+        self.cases = {case.id: case for case in cases}
+        read = {name: read_answers(some) for name, some in answers.items()}
+        self.old = {name: old for name, old in read.items() if old.count}
+        groups = steps({name: names_in(old.layouts) for name, old in self.old.items() if old.data})
+        self.own = {name: number for number, group in enumerate(groups) for name in group}
+        self.forms = {
+            number: common_to([self.old[name] for name in group])
+            for number, group in enumerate(groups)
+            if len(group) >= MIN_REQUESTS
+        }
+
+    @cached_property
+    def said(self) -> dict[str, Instructions]:
+        return instructions(self.cases.values())
+
+    def choose(self, name: str, new_answers: list[Completion]) -> tuple[int, Structure] | None:
+        """With the number of its form."""
+        old, own = self.old[name], self.own.get(name)
+        known = (own, self.structure(name, own, old.layouts)) if own is not None and own in self.forms else None
+        if known and old.hold_something and all(known[1].fault_in(answer) is None for answer in new_answers):
+            return known
+        missed = {
+            number: self.structure(name, number, [])
+            for number, form in self.forms.items()
+            if form.holds_something and not old.hold_some_of(form)
+        }
+        others = [
+            number for number, one in missed.items() if any(one.fault_in(answer) is None for answer in new_answers)
+        ]
+        if not others:
+            return known
+        count = Counter(self.own.get(one) for one in self.with_the_same_instructions(name))
+        best = max(others, key=lambda number: count[number])
+        if own is not None and old.hold_something and (count[own], -own) > (count[best], -best):
+            return known
+        return (best, missed[best]) if count[best] else known
+
+    def with_the_same_instructions(self, name: str) -> list[str]:
+        """Or if they are too few, all with much the same."""
+        same = [one for one, said in self.said.items() if said == self.said[name]]
+        if len(same) >= MIN_REQUESTS:
+            return same
+        return [one for one, said in self.said.items() if said.likeness(self.said[name])]
+
+    def structure(self, name: str, number: int, layouts: list[Layout]) -> Structure:
+        """The layouts are those of the old answers to this request, unless they say nothing about what it holds."""
+        case, form = self.cases[name], self.forms[number]
+        said, empty = words_of(case), left_empty(layouts)
+        has_schema = case.output_schema is not None  # it says better what may be missing
+        return Structure(
+            requests=frozenset(),
+            always_json=form.always_json,
+            kinds={} if has_schema else accept_what_is_shown(form.kinds, said),
+            always=set() if has_schema else asked_for(form.always, said),
+            usual=by_object(field for field in form.usual if field not in empty),
+            filled=filled_fields(layouts, form.fields),
+            there={place for layout in layouts for place, _ in layout.kinds},
+            holds_something=form.holds_something,
+            data=form.data,
+        )
+
+
+def read_answers(answers: list[Completion]) -> OldAnswers:
+    texts = [one for one in answers if not one.tool_calls]
+    data = [value for one in texts if (value := json_in(one)) is not None]
+    return OldAnswers(len(texts), data, [layout_of(value) for value in data])
 
 
 # One answer
@@ -210,23 +332,38 @@ def steps(names: Mapping[str, frozenset[str]]) -> list[list[str]]:
     groups: list[list[frozenset[str]]] = []
     for found in requests:
         near = [group for group in groups if any(2 * len(found & other) >= len(found | other) for other in group)]
-        groups = [group for group in groups if group not in near] + [[found, *(one for group in near for one in group)]]
+        groups = [group for group in groups if group not in near] + [[*(one for group in near for one in group), found]]
     return [[request for found in group for request in requests[found]] for group in groups]
 
 
-def common_to(requests: list[list[Layout]]) -> tuple[dict[Place, set[str]], set[Place], set[Place]]:
-    """What stands in each place, the fields that several requests have, and those that hardly any answer lacks."""
-    answers = [layout for layouts in requests for layout in layouts]
+def common_to(requests: list[OldAnswers]) -> Form:
+    answers = [layout for old in requests for layout in old.layouts]
     with_place = Counter(place for layout in answers for place in {place for place, _ in layout.kinds})
     with_kind = Counter(kind for layout in answers for kind in layout.kinds)
     with_field = Counter(field for layout in answers for field in layout.fields)
-    places = in_enough_requests([[[place for place, _ in one.kinds] for one in layouts] for layouts in requests])
+    places = in_enough_requests([[[place for place, _ in one.kinds] for one in old.layouts] for old in requests])
     kinds: dict[Place, set[str]] = defaultdict(set)
     for (place, kind), count in with_kind.items():
-        if place in places and count >= (1 - USUAL) * with_place[place]:
+        if place in places and not is_slip(count, with_place[place]):
             kinds[place].add(kind)
-    fields = in_enough_requests([[one.fields for one in layouts] for layouts in requests])
-    return kinds, fields, {one for one in fields if with_field[one] >= USUAL * with_kind[one[:-1], OBJECT]}
+    fields = in_enough_requests([[one.fields for one in old.layouts] for old in requests])
+    objects = {field: with_kind[field[:-1], OBJECT] for field in with_field if field in fields}
+    usual = [field for field, count in objects.items() if 2 * with_field[field] > count]
+    total, values = sum(old.count for old in requests), [value for old in requests for value in old.data]
+    filled = {name for one in values if isinstance(one, dict) for name in one if not holds_nothing(one[name])}
+    return Form(
+        always_json=is_slip(total - len(answers), total),
+        kinds=kinds,
+        fields=fields,
+        usual=usual,
+        always={field for field, count in objects.items() if is_slip(count - with_field[field], count)},
+        holds_something=not all(map(holds_nothing, values)),
+        data=[field[0] for field in usual if len(field) == 1 and field[0] in filled],
+    )
+
+
+def is_slip(count: int, of: int) -> bool:
+    return count <= (1 - USUAL) * of + ROUNDING
 
 
 def in_enough_requests(requests: list[list[list[Place]]]) -> set[Place]:
@@ -237,11 +374,20 @@ def in_enough_requests(requests: list[list[list[Place]]]) -> set[Place]:
 def filled_fields(answers: list[Layout], fields: Collection[Place]) -> dict[Place, list[Place]]:
     """Without those that no other request has: their names are data."""
     counts = Counter(field for answer in answers for field in answer.fields if field not in answer.empty)
-    filled: dict[Place, list[Place]] = defaultdict(list)
-    for field, count in counts.items():
-        if field in fields and 2 * count > len(answers):
-            filled[field[:-1]].append(field)
-    return filled
+    return by_object(field for field, count in counts.items() if field in fields and 2 * count > len(answers))
+
+
+def left_empty(answers: list[Layout]) -> set[Place]:
+    """Where the answers to this request have a field, but nothing in it."""
+    counts = Counter(place for answer in answers for place in answer.empty)
+    return {place for place, count in counts.items() if 2 * count >= len(answers)}
+
+
+def by_object(fields: Iterable[Place]) -> dict[Place, list[Place]]:
+    grouped: dict[Place, list[Place]] = defaultdict(list)
+    for field in fields:
+        grouped[field[:-1]].append(field)
+    return grouped
 
 
 # What the request itself says
@@ -269,17 +415,22 @@ def accept_what_is_shown(kinds: Mapping[Place, set[str]], said: str) -> dict[Pla
     accepted = {}
     for place, known in kinds.items():
         asked = shown.get("".join(place[-2:] if place[-1:] == (ITEM,) else place[-1:]), set())
-        accepted[place] = known if known & asked else known | asked
+        accepted[place] = known | (asked & {NULL} if known & asked else asked)
     return accepted
 
 
 def forms_shown(said: str) -> dict[str, set[str]]:
     """By name, from examples such as `"tags": ["one"]`, `"tags": "list of tags"` or `"tags": string[]`."""
     shown: dict[str, set[str]] = defaultdict(set)
-    for name, opens_list, value in EXAMPLE.findall(said):
+    examples = list(EXAMPLE.finditer(said))
+    stops = [*(one.start() for one in examples[1:]), len(said)]
+    for example, stop in zip(examples, stops, strict=False):
+        name, opens_list, value = example.groups()
+        if MAY_BE_NULL.search(said[example.end(1) : stop]):
+            shown[name].add(NULL)
         if opens_list:
             shown[name].add(LIST)
-        if value:
+        if value and value.strip() != "null":
             kind = LIST if SHOWS_LIST.search(value) else OBJECT if SHOWS_OBJECT.search(value) else TEXT
             shown[name + ITEM if opens_list else name].add(kind)
     if WHOLE_LIST.search(said):
