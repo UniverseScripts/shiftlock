@@ -1,3 +1,4 @@
+import contextlib
 import io
 import json
 import os
@@ -194,6 +195,21 @@ def test_a_cancelled_call_gets_no_answer() -> None:
         server(Tool("wait", "", "", wait), Tool("last", "", "", last)), call("wait", 1), cancel, call("last", 2)
     )
     assert [reply["id"] for reply in replies] == [2]
+
+
+def test_a_client_that_left_early_ends_the_server_quietly(monkeypatch: pytest.MonkeyPatch) -> None:
+    """On Linux that is a "broken pipe", on Windows an "invalid argument"."""
+    reader, writer = os.pipe()
+    os.close(reader)
+    messages = "".join(
+        json.dumps(message) + "\n" for message in (request("server/discover", MODERN_META), call("echo", 2))
+    )
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(messages.encode())))
+    pipe = os.fdopen(writer, "w", encoding="utf-8")
+    monkeypatch.setattr(sys, "stdout", pipe)
+    serve_stdio(server())
+    with contextlib.suppress(OSError):  # what couldn't be sent
+        pipe.close()
 
 
 def test_a_stray_print_stays_out_of_the_protocol(monkeypatch: pytest.MonkeyPatch) -> None:

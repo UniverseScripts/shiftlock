@@ -1,3 +1,4 @@
+import errno
 import io
 import json
 import os
@@ -8,7 +9,7 @@ from collections import Counter
 from datetime import date, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, TextIO
 
 import typer
 
@@ -387,13 +388,26 @@ def main() -> None:
     run_app(app)
 
 
+def is_closed(pipe: TextIO) -> bool:
+    """As in `shiftlock scan | head`, which stops reading after ten lines."""
+    try:
+        os.write(pipe.fileno(), b"\n")
+    except OSError as error:
+        if error.errno in (errno.EPIPE, errno.EINVAL):  # Linux and macOS, Windows
+            os.dup2(os.open(os.devnull, os.O_WRONLY), pipe.fileno())  # Python writes the rest when it ends
+            return True
+    return False
+
+
 def run_app(app: typer.Typer) -> None:
     """Ends with one of our exit codes and a message without secrets, whatever happens."""
+    stdout = sys.stdout
     for stream in (sys.stdout, sys.stderr):
         if isinstance(stream, io.TextIOWrapper):  # on Windows, a pipe gets an old code page that lacks most letters
             stream.reconfigure(encoding="utf-8")
     try:
         code = app(standalone_mode=False)
+        stdout.flush()
     except typer.TyperException as error:  # a wrong option or value, which would end with 2, our "conditional"
         if message := error.format_message():
             say(f"error: {redact(message)}", err=True)
@@ -401,7 +415,13 @@ def run_app(app: typer.Typer) -> None:
     except ShiftlockError as error:
         say(f"error: {redact(str(error))}", err=True)
         raise SystemExit(error.exit_code) from None
+    except SystemExit:
+        if sys.stdout is not stdout and is_closed(stdout):  # Typer would end with 1, our "no-go"
+            raise SystemExit(ExitCode.STOPPED) from None
+        raise
     except Exception as error:
+        if isinstance(error, OSError) and is_closed(stdout):
+            raise SystemExit(ExitCode.STOPPED) from None
         error_id = secrets.token_hex(4)
         say(f"unexpected error [{error_id}]: {type(error).__name__}: {redact(str(error))[:300]}", err=True)
         if debug_enabled:

@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import typer
 from typer.testing import CliRunner, Result
 
 from shiftlock import cli, compare
@@ -104,6 +105,45 @@ def test_unexpected_error_is_redacted(
     assert exit_info.value.code == ExitCode.UNEXPECTED_ERROR
     assert "unexpected error [" in captured.err
     assert FAKE_KEY not in captured.out + captured.err
+
+
+@pytest.mark.parametrize("lines", [1, 5000])
+def test_a_reader_that_stops_early_ends_the_program_quietly(
+    lines: int, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """As in `shiftlock scan | head`. On Linux that is a "broken pipe", on Windows an "invalid argument"."""
+    app = typer.Typer()
+
+    @app.command()
+    def talk() -> None:
+        for number in range(lines):
+            print(number)
+
+    reader, writer = os.pipe()
+    os.close(reader)
+    monkeypatch.setattr(sys, "argv", ["shiftlock"])
+    with os.fdopen(writer, "w", encoding="utf-8") as pipe:
+        monkeypatch.setattr(sys, "stdout", pipe)
+        with pytest.raises(SystemExit) as exit_info:
+            cli.run_app(app)
+    assert exit_info.value.code == ExitCode.STOPPED
+    assert capsys.readouterr().err == ""
+
+
+def test_another_error_of_the_system_is_still_told(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    app = typer.Typer()
+
+    @app.command()
+    def talk() -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(sys, "argv", ["shiftlock"])
+    with pytest.raises(SystemExit) as exit_info:
+        cli.run_app(app)
+    assert exit_info.value.code == ExitCode.UNEXPECTED_ERROR
+    assert "No space left on device" in capsys.readouterr().err
 
 
 def test_missing_key_is_a_clear_error(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
