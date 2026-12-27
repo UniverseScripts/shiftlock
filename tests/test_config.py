@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from shiftlock.config import load_config
+from shiftlock.config import TEMPLATE, load_config
 from shiftlock.errors import ConfigError
 
 CONFIG = """\
@@ -57,3 +57,11 @@ def test_a_file_in_another_encoding_is_named(encoding: str, tmp_path: Path) -> N
         load_config(path)
     path.write_text(CONFIG + "# für später\n", encoding="utf-8-sig")
     assert load_config(path).baseline.model == "old-model"
+
+
+def test_long_answers_fit_into_the_limit_for_requests_that_set_none(tmp_path: Path) -> None:
+    """The app gets them whole. Whatever shiftlock cuts off, it can't compare."""
+    path = tmp_path / "shiftlock.yaml"
+    for text in (CONFIG, TEMPLATE):
+        path.write_text(text, encoding="utf-8")
+        assert load_config(path).max_tokens == 2048

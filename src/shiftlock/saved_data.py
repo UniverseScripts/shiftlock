@@ -10,7 +10,7 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from email.utils import parsedate_to_datetime
 from enum import Enum
-from itertools import islice, pairwise
+from itertools import groupby, islice, pairwise
 from operator import itemgetter
 from pathlib import Path
 from typing import Any, TextIO
@@ -35,6 +35,14 @@ MAX_DATE = 40  # characters, with the time of the day and the time zone
 CLOCK = re.compile(r"[T\s,]+(\d{1,2}):?(\d\d)(?::?(\d\d)(?:[.,](\d{1,6}))?)?\s*([ap]m)?", re.IGNORECASE)
 MAIL_DATE = re.compile(r"[A-Z][a-z]{2}, \d{1,2} [A-Z][a-z]{2} 20\d\d")
 SECONDS = range(1_400_000_000, 2_200_000_000)  # 2014 to 2039
+# What a date or a length of time is made of, apart from numbers, such as "Mon", "December" or "5 min".
+TIME_WORD = re.compile(
+    r"jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sept?(ember)?|oct(ober)?|nov(ember)?"
+    r"|dec(ember)?|mon(day)?|tue(s|sday)?|wed(nesday)?|thu(r|rs|rsday)?|fri(day)?|sat(urday)?|sun(day)?"
+    r"|spring|summer|autumn|fall|winter|today|ago|[ap]m|utc|gmt|[tz]"
+    r"|[smhdwqy]|secs?|mins?|[hy]rs?|wks?|(second|minute|hour|day|week|month|quarter|year)s?"
+)
+IN_QUOTES = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"')
 # Parts of the names that say when a record was saved, the best first: the day of the run beats the day of an article.
 WHEN = (
     *("created", "saved", "processed", "generated", "analy", "fetched", "scraped", "collected", "added", "inserted"),
@@ -60,6 +68,10 @@ class Row:
     fields: dict[str, Any] = field(default_factory=dict)
     held: dict[str, Any] = field(default_factory=dict)  # the lists and objects that aren't empty
     mark: int = 0  # the same for records that are equal, word for word, with all that they hold
+    texts: int = 0  # the same for records that differ only in numbers, dates and times
+
+
+Dated = tuple[dt.datetime, str, Row]  # when it was saved, and where that stands
 
 
 @dataclass(frozen=True)
@@ -74,6 +86,8 @@ class Table:
     damaged: int = 0  # records that nobody can read. For a whole file, as many as the other files hold on average
     times: list[dt.datetime] = field(default_factory=list)  # of the rows: midnight if the data only names the day
     marks: list[int] = field(default_factory=list)  # of the rows: the same for equal records
+    texts: list[int] = field(default_factory=list)  # of the rows: the same for records with the same texts
+    copies: list[dt.date] = field(default_factory=list)  # the days of records that an earlier file holds too
 
 
 def is_blank(value: Any) -> bool:
@@ -144,10 +158,12 @@ def read_tables(path: Path, date_field: str | None = None) -> tuple[list[Table],
         if dated:
             undated, missing = len(rows) - len(dated), 0 if name else damaged[files]
             dated_by = dated[0][1]
+            dated, copies = without_copies(dated)
             dated = oldest_first(dated)
             records = [(time.date(), row.held | row.fields) for time, _, row in dated]
-            times, marks = [time for time, *_ in dated], [row.mark for *_, row in dated]
-            tables.append(Table(files, name, dated_by, records, undated, missing, times, marks))
+            times = [time for time, *_ in dated]
+            marks, texts = [row.mark for *_, row in dated], [row.texts for *_, row in dated]
+            tables.append(Table(files, name, dated_by, records, undated, missing, times, marks, texts, copies))
         elif len(rows) >= MANY:
             shown = " ".join(filter(None, (files, name))) or "the file itself"
             left_out.append(f"{shown} ({len(rows)} records without a date)")
@@ -156,7 +172,28 @@ def read_tables(path: Path, date_field: str | None = None) -> tuple[list[Table],
     return tables, left_out
 
 
-def oldest_first(dated: list[tuple[dt.datetime, str, Row]]) -> list[tuple[dt.datetime, str, Row]]:
+def without_copies(dated: list[Dated]) -> tuple[list[Dated], list[dt.date]]:
+    """A record with a day of its own can stand in every file since then, such as one export a night. The first counts.
+    Its numbers can have moved. Equal records in one file, or in files of the same day, are several records."""
+
+    def file_day(item: Dated) -> dt.datetime:
+        return item[2].time or dt.datetime.min
+
+    kept, copies, known = [], [], Counter[tuple[dt.datetime, int]]()
+    for _, files in groupby(sorted(dated, key=file_day), key=file_day):
+        here = Counter[tuple[dt.datetime, int]]()
+        for item in files:
+            time, _, row = item
+            here[time, row.texts] += 1
+            if here[time, row.texts] > known[time, row.texts]:
+                kept.append(item)
+            else:
+                copies.append(time.date())
+        known |= here
+    return kept, copies
+
+
+def oldest_first(dated: list[Dated]) -> list[Dated]:
     """Many files start with the newest record. Then those with the same time are the wrong way round too."""
     neighbours = [(one[0], next_one[0]) for one, next_one in pairwise(dated)]
     newest_first = sum(one > other for one, other in neighbours) > sum(one < other for one, other in neighbours)
@@ -272,7 +309,8 @@ def collect(
         for key, item in value.items():
             collect(item, place, parse_time(key) or time, parent, raw)
     elif isinstance(value, dict):
-        row = Row(place, time, parent, mark=hash(json.dumps(value, sort_keys=True)))
+        written = json.dumps(value, sort_keys=True)
+        row = Row(place, time, parent, mark=hash(written), texts=hash(texts_in(written)))
         raw[place].append(row)
         files, table = place
         for name, item in flatten(value):
@@ -283,6 +321,11 @@ def collect(
                 row.held[name] = item
             else:
                 row.fields[name] = item
+
+
+def texts_in(record: str) -> tuple[str, ...]:
+    """What a record in JSON says in words, with the names of its fields. Everything else can change by the hour."""
+    return tuple(text for text in IN_QUOTES.findall(record) if len(text) > MAX_DATE or not is_time(text[1:-1]))
 
 
 def holds_records(value: dict[str, Any]) -> bool:
@@ -303,6 +346,20 @@ def flatten(record: dict[str, Any], prefix: str = "", depth: int = 1) -> Iterato
             yield from flatten(value, f"{prefix}{name}.", depth + 1)
         else:
             yield f"{prefix}{name}", value
+
+
+def is_dated(value: Any) -> bool:
+    if not isinstance(value, str) or len(value) > MAX_DATE:
+        return False
+    return any(date.search(value) for date in (ANY_DAY, YEAR_LAST))
+
+
+def is_time(value: Any) -> bool:
+    """In a field such as `week` or `reading_time`, 42, "Monday" and "5 min" say as little as a date."""
+    if not isinstance(value, str):
+        return isinstance(value, int | float) and not isinstance(value, bool)
+    words = re.findall(r"[^\W\d_]+", value.lower())
+    return is_dated(value) or (re.search(r"\w", value) is not None and all(map(TIME_WORD.fullmatch, words)))
 
 
 def write_dates_like_iso(rows: Iterable[Row], date_field: str | None) -> None:

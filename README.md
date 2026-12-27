@@ -191,7 +191,7 @@ This example uses invented support tickets:
 $ shiftlock health tickets.json
 The 60 days before and after 2026-12-11, the day on which gpt-5-mini ended:
 
-116 records before and 30 after, by `created_at`
+116 records before and 30 after, up to 2026-12-25, by `created_at`
   category: "other" in 24% -> 100%
   summary: empty in 0% -> 63%
 
@@ -203,8 +203,8 @@ If your model doesn't write that field, name the ones it writes with --field, or
   needs a date, or each file a date in its name. Dates can look like 2026-12-25, 12/25/2026 or 25.12.2026, or be Unix
   time. Records without a date and lines that can't be read are left out, and shiftlock says how many.
 - **The time:** the 60 days before that day and the 60 days after it, or up to a year if your app saves only now and then.
-  Each side needs at least 14 records. If your app writes all its records again in every new file, only the first save of
-  each one counts. A record in which anything changed, such as a counter, is a new one.
+  Each side needs at least 14 records. If your app keeps adding records and writes all of them again in every new file,
+  each one counts once, even if a number in it, such as a counter, has changed since.
 - **The day** comes from the models in your code and in `shiftlock.yaml` that have been shut down. You can also name the
   old model (`--model gpt-5-mini`) or the day of any other change (`--since 2026-12-11`). For a model on another host, such
   as Azure, name the day: these hosts set their own dates.
@@ -215,7 +215,8 @@ If your model doesn't write that field, name the ones it writes with --field, or
 - **An alarm** (exit code 1) means that a field, a list or an object went empty, one value took over, or nearly all
   labels or texts are new or repeat. Words such as "unknown", "none" and "failed" count as empty. Smaller changes, from
   30 points on, are shown without an alarm (0), and so are fields that only some records had and none has any more.
-- **No answer** (exit code 3) means that nobody can tell: too few records, or too many that had to be left out.
+- **No answer** (exit code 3) means that nobody can tell: too few records, too many that had to be left out, or less than
+  half as many a day as before. An app that skips the answers that it can't read saves only the good ones.
 - **What it can't tell you:** whether the texts are still good, and whether the model or a new version of your app
   caused the change.
 
@@ -233,13 +234,26 @@ It calls no model and sends nothing. The values that it prints come from your da
 | `same_tools_as_baseline` | The request offered tools, with no expected call | Advisory |
 | `same_values_as_baseline` | The answer is JSON or a tool call | Advisory |
 | `same_label_as_baseline` | The old model answered with a label, such as "Positive" | Advisory |
-| `code_fence_as_baseline` | The old model always put its JSON into a code fence, which your code may look for | Advisory |
+| `same_structure_as_baseline` | The old model answered with JSON, and parts that were always there are missing | Blocking if it is a total loss or happens often, otherwise advisory |
+| `code_fence_as_baseline` | The old model always put its JSON into a code fence, or always began it with `` ```json ``: your code may look for that | Advisory |
 | `whole_numbers_as_baseline` | The new model writes 48.0 in a field in which the old one only wrote numbers like 48 | Advisory |
+| `stop_words_as_baseline` | A fix removes your stop words, and the new text goes on after one of them | Advisory |
+| `logprobs_as_baseline` | The request asks for `logprobs`, but a fix removes them or the provider has none | Advisory |
 | `contains`, `not_contains`, `regex`, `max_latency_ms`, `max_cost_usd` | You add them in `shiftlock.yaml` | Advisory unless `blocking: true` |
 
 **Every value counts.** The three `same_…` checks compare each new answer with all answers that the old model gave to the
 same request, and find every value that is new. "Positive" and "positive" are two values, because code that compares the
 word breaks. The report shows the old and the new one. Which of them is right, shiftlock can't say.
+
+**JSON has to be built as before.** A new model can answer `{"error": "I can't help with that"}` where the old one always
+gave `{"papers": [...]}`. That is JSON too, but your code finds nothing in it.
+- **A total loss** is no JSON at all, a list in place of an object or the other way round, or none of the fields that the
+  old model filled in for this request. It blocks if it happens in every one of several tries.
+- **A part is missing** if the new answer lacks a field that the old model never left out, or has null in place of a list.
+- Both block if they happen in more than one request and over 10 points more often than with the old model. Otherwise they
+  are advisory, because the old model slips now and then as well.
+- A form that your prompt itself shows is fine. The check needs at least 3 requests whose old answers share most of their
+  fields.
 
 **Longer texts are not compared,** also inside JSON or beside a tool call. Whether a reply still sounds right is your
 call, so shiftlock doesn't guess. The verdict says how many answers this concerns, and the report shows the old and the
@@ -276,6 +290,8 @@ the change. shiftlock doesn't edit your code.
   format.
 - Removing `max_tokens` sends the same number as `max_completion_tokens`, because shiftlock always
   sends a limit. A new limit under `set` replaces the one in your requests. A request without a limit stays without one.
+- If you remove `stop`, the new model's text goes on where the old one's was cut off. The verdict counts these answers,
+  because your code then has to cut the text itself. It also says so if your requests ask for `logprobs`.
 - `run` suggests the whole change by itself if it knows the refusal, and says so when no setting helps. The
   example above is what `gpt-6-luna` needs for typical `gpt-4o` requests.
 - If your token limit cuts off answers of the new model but not of the old one, `run` suggests a higher limit.

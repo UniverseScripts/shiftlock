@@ -172,7 +172,7 @@ def suggest_fix(
     cases: list[TestCase],
     planned: FixConfig | None = None,
     cut_off: Collection[str] = (),
-    default_limit: int = 1024,
+    default_limit: int = 2048,
 ) -> Suggestion | None:
     """One change for all that goes wrong with these requests, on top of the user's planned fix.
 
@@ -249,8 +249,10 @@ def sends(case: TestCase, setting: str) -> bool:
 
 def apply_fix(case: TestCase, fix: FixConfig) -> TestCase:
     """A token limit replaces the one in the request. A request without a limit stays without one."""
-    changes: dict[str, object] = {}
     settings = {name: value for name, value in case.settings.items() if name not in fix.remove}
+    changes: dict[str, object] = {
+        "taken_away": {name: value for name, value in case.settings.items() if name in fix.remove}
+    }
     if "temperature" in fix.remove:
         changes["temperature"] = None
     if "max_tokens" in fix.remove:

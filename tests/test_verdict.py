@@ -331,6 +331,21 @@ def test_a_real_break_shows_even_if_another_try_hit_shiftlocks_limit() -> None:
     assert three_tries({"x": (["rejected"] * 3, ["cut off"] * 3)}, max_tokens=None).decision is GO
 
 
+@pytest.mark.parametrize("old", [["cut off"] * 3, ["good", "cut off", "cut off"]])
+def test_shiftlocks_limit_is_no_topic_for_a_request_that_the_new_model_refuses(old: list[str]) -> None:
+    """The old model did answer it, and nothing at all was checked for it."""
+    verdict = three_tries({"x": (old, ["rejected"] * 3)}, max_tokens=None)
+    assert verdict.reasons == ["candidate rejected 1 of 31 request(s) the baseline accepted, e.g. HTTP 400: no"]
+
+
+def test_a_refused_request_without_an_old_answer_is_told_once() -> None:
+    [refused] = three_tries({"x": (["missing"] * 3, ["rejected"] * 3)}).reasons
+    assert refused == "candidate rejected 1 of 31 request(s), e.g. HTTP 400: no"
+    [refused, alone] = three_tries({"x": (["missing"], ["rejected"]), "y": (["missing"], ["good"])}).reasons
+    assert refused == "candidate rejected 1 of 31 request(s), e.g. HTTP 400: no".replace("31", "32")
+    assert alone.startswith("1 of 32 request(s) have no answer from the old model (y)")
+
+
 def test_only_a_limit_of_the_app_can_be_too_low() -> None:
     results = [
         CaseResult(case_id="c0", sample=0, role=role, provider="fake", model="m", completion=ANSWERS[answer])

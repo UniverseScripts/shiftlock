@@ -302,7 +302,7 @@ def run_with_limits(workspace: Path, monkeypatch: pytest.MonkeyPatch, needed: in
 def test_run_suggests_a_higher_token_limit_and_it_helps(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     first = run_with_limits(workspace, monkeypatch, 8, "")
     assert "Verdict: NO-GO" in first.output
-    suggested = "fix: {set: {max_tokens: 1024}}"
+    suggested = "fix: {set: {max_tokens: 2048}}"
     assert f"fix to try: add `{suggested}` to shiftlock.yaml" in first.output
 
     today, with_fix = run_with_limits(workspace, monkeypatch, 8, suggested).output.split("With your fix")

@@ -99,7 +99,7 @@ class Config(StrictModel):
     thresholds: Thresholds = Thresholds()
     samples_per_case: int = Field(default=1, ge=1, le=10)
     concurrency: int = Field(default=4, ge=1, le=32)
-    max_tokens: int = Field(default=1024, ge=1)
+    max_tokens: int = Field(default=2048, ge=1)
     max_cost_usd: float | None = Field(default=None, gt=0)
     prices: Path | None = None
     fix: FixConfig | None = None
@@ -119,7 +119,7 @@ candidate:
   model: replace-with-replacement-model-id
 samples_per_case: 3
 concurrency: 4
-max_tokens: 1024
+max_tokens: 2048
 max_cost_usd: 5
 thresholds:
   min_cases: 20

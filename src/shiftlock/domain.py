@@ -147,6 +147,8 @@ class TestCase(Storable):
     """Every other request setting, sent to the provider exactly as logged."""
     not_replayed: list[str] = []
     """Settings in the log that shiftlock can't send, so the verdict doesn't cover them."""
+    taken_away: dict[str, Any] = {}
+    """Settings that a `fix` removes. The app's code may count on what they do."""
     logged: Completion | None = None
     """The answer that the app got, from the user's log."""
     logged_models: list[str] = []

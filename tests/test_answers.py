@@ -400,7 +400,7 @@ def test_an_answer_that_the_apps_own_limit_cuts_off_is_saved(models: Models) -> 
 
 
 def test_save_stops_at_the_cost_limit_and_goes_on_later(models: Models) -> None:
-    Path("shiftlock.yaml").write_text(CONFIG + "max_cost_usd: 0.0115\n", encoding="utf-8")
+    Path("shiftlock.yaml").write_text(CONFIG + "max_tokens: 1000\nmax_cost_usd: 0.0115\n", encoding="utf-8")
     first = invoke("save", "--yes")
     assert first.exit_code == ExitCode.COST_CAP and "the cost limit was reached" in first.output
     asked = len(models.asked())
@@ -426,6 +426,16 @@ def test_every_part_of_a_request_counts(change: dict[str, object]) -> None:
     assert fingerprint(request("a").model_copy(update=change)) != fingerprint(request("a"))
     renamed = request("a").model_copy(update={"id": "b", "has_personal_data": True, "logged": completion(GOOD)})
     assert fingerprint(renamed) == fingerprint(request("a"))
+
+
+@pytest.mark.parametrize("setting", ["user", "safety_identifier", "prompt_cache_key"])
+def test_who_asks_makes_no_other_request(setting: str) -> None:
+    assert fingerprint(request("a", settings={setting: "ann"})) == fingerprint(request("a"))
+
+
+def test_a_later_version_finds_what_an_earlier_one_saved() -> None:
+    """Nobody can ask a model again that is gone, so this number must never change."""
+    assert fingerprint(request("a")) == "18dd4a1ba36f7c51fdb0605f4fb17c9d8040de21e65f5caec9509dbf6137e3ff"
 
 
 def test_a_log_says_nothing_about_speed(models: Models) -> None:

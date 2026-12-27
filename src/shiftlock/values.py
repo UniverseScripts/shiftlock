@@ -9,7 +9,7 @@ from typing import Any
 
 from shiftlock.domain import Completion, read_json
 
-CODE_FENCE = re.compile(r"\s*```\w*\n(.*)\n\s*```\s*", re.DOTALL)
+CODE_FENCE = re.compile(r"\s*(?P<start>```\w*)\n(?P<inside>.*)\n\s*```\s*", re.DOTALL)
 MAX_LABEL_WORDS = 3
 # Thai, Lao, Burmese, Khmer, Japanese and Chinese put no spaces between words, so their letters are counted instead.
 UNSPACED = re.compile(r"[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]")
@@ -38,7 +38,7 @@ def content_of(answer: Completion) -> Content | None:
         return tuple(sorted(call.name for call in answer.tool_calls)), by_tool
     fenced = CODE_FENCE.fullmatch(answer.text or "")
     try:
-        parsed = read_json(fenced[1] if fenced else answer.text or "")
+        parsed = read_json(fenced["inside"] if fenced else answer.text or "")
     except ValueError:
         return None
     return ("json", parsed) if isinstance(parsed, dict | list) else None

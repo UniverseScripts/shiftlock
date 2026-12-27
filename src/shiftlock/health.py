@@ -16,11 +16,12 @@ from typing import Any
 from shiftlock.config import CONFIG_FILE, load_config
 from shiftlock.errors import ConfigError
 from shiftlock.retirements import find_retirement
-from shiftlock.saved_data import ANY_DAY, MAX_DATE, YEAR_LAST, Held, Table, is_blank, is_empty
+from shiftlock.saved_data import Held, Table, is_blank, is_dated, is_empty, is_time
 from shiftlock.scan import PROVIDERS, scan_path
 
 WINDOW = dt.timedelta(days=60)
 LONGEST = dt.timedelta(days=365)  # for jobs that save so rarely that 60 days hold too few records
+A_DAY, A_WEEK = dt.timedelta(days=1), dt.timedelta(days=7)
 MIN_RECORDS = 14
 MIN_SHIFT = 0.30
 MIN_Z = 4.0
@@ -29,18 +30,13 @@ TAKES_OVER = 0.80  # a dead step says the same thing nearly every time
 MAX_LABELS = 10
 REPEATED = 3
 MOST = 0.5
+NEARLY_ALL = 0.9
+MANY_TIMES = 5
 MODEL_NAME = re.compile(
     r"(?:[\w.-]+/)*(?:gpt|chatgpt|claude|gemini|gemma|llama|mistral|mixtral|qwen|deepseek|grok|o\d)-[\w.:-]+",
     re.IGNORECASE,
 )
 DATE_WORDS = {"date", "time", "timestamp", "year", "month", "week", "day", "weekday"}
-# What a date or a length of time is made of, apart from numbers, such as "Mon", "December" or "5 min".
-TIME_WORD = re.compile(
-    r"jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sept?(ember)?|oct(ober)?|nov(ember)?"
-    r"|dec(ember)?|mon(day)?|tue(s|sday)?|wed(nesday)?|thu(r|rs|rsday)?|fri(day)?|sat(urday)?|sun(day)?"
-    r"|spring|summer|autumn|fall|winter|today|ago|[ap]m|utc|gmt|[tz]"
-    r"|[smhdwqy]|secs?|mins?|[hy]rs?|wks?|(second|minute|hour|day|week|month|quarter|year)s?"
-)
 
 Test = Callable[[Any], bool]
 
@@ -74,6 +70,8 @@ class Comparison:
     after: int
     days_before: int = WINDOW.days
     days_after: int = WINDOW.days
+    last: dt.date | None = None  # the day of the newest record
+    per_day: tuple[float, float] | None = None  # records before and after, if both sides are a week or longer
     fields: int = 0  # that hold something to compare
     alarms: list[Change] = field(default_factory=list)
     switches: list[Change] = field(default_factory=list)  # a model that did not answer before that day
@@ -81,7 +79,8 @@ class Comparison:
     unsure: list[Change] = field(default_factory=list)  # with more records, this would be an alarm
     new_fields: list[str] = field(default_factory=list)
     dates: list[str] = field(default_factory=list)  # fields that the user chose, but dates can't be compared
-    repeats: int = 0  # records since then that were left out, because they had been saved on an earlier day
+    repeats: int = 0  # records since then that were left out, because they had been saved on an earlier day,
+    same: str = ""  # in these words
 
     @property
     def enough(self) -> bool:
@@ -94,9 +93,15 @@ class Comparison:
         return missing > 0 and missing >= MIN_SHIFT * (self.after + self.repeats + missing)
 
     @property
+    def has_far_fewer(self) -> bool:
+        """An app can skip the answers that it can't read, and then those that it saves are fine."""
+        return self.per_day is not None and self.per_day[1] < self.per_day[0] / 2
+
+    @property
     def is_quiet(self) -> bool:
         found = self.alarms or self.switches or self.shifts or self.unsure or self.new_fields or self.dates
-        return self.enough and self.fields > 0 and not found and not self.too_much_left_out
+        in_doubt = self.too_much_left_out or self.has_far_fewer
+        return self.enough and self.fields > 0 and not found and not in_doubt
 
 
 def days_of_change(model: str | None, folder: Path) -> dict[dt.date, list[str]]:
@@ -137,29 +142,60 @@ def is_wanted(name: str, wanted: Collection[str]) -> bool:
 
 def compare_records(table: Table, since: dt.date, wanted: Collection[str] = ()) -> Comparison:
     everything = compare_rows(table, table.rows, since, wanted)
-    again = saved_again(table, since)
+    again, same = saved_again(table, table.marks, since), ", word for word"
     if not again:
-        return everything
+        # A counter, such as views, makes another record of every one each night. Its texts stay.
+        again, same = saved_again(table, table.texts, since), " with the same texts"
+        if not takes_in_new_things(table, again, since):
+            return everything
     # Among all the old model's records in the newest files, a break in the few new ones would go unnoticed.
     rows = [row for row, is_copy in zip(table.rows, again, strict=True) if not is_copy]
     new = compare_rows(table, rows, since, wanted)
     if everything.alarms and not new.alarms:
         return everything
     new.repeats = sum(is_copy and day >= since for (day, _), is_copy in zip(table.rows, again, strict=True))
+    new.same = same
     return new
 
 
-def saved_again(table: Table, since: dt.date) -> list[bool]:
-    """Which records had been saved on an earlier day, if the app keeps its old records in every new file."""
+def saved_again(table: Table, marks: list[int], since: dt.date) -> list[bool]:
+    """Which records stood in the save before theirs too, if the app keeps its old records in every new file."""
+    marked = [(day, mark) for (day, _), mark in zip(table.rows, marks, strict=False)]
     saves: dict[dt.date, set[int]] = defaultdict(set)
-    first: dict[int, dt.date] = {}
-    marked = [(day, mark) for (day, _), mark in zip(table.rows, table.marks, strict=False)]
     for day, mark in marked:
         saves[day].add(mark)
-        first[mark] = min(day, first.get(mark, day))
     before = [saves[day] for day in sorted(saves) if day < since]
     kept = [len(save & next_save) / len(save) for save, next_save in pairwise(before)]
-    return [first[mark] < day for day, mark in marked] if kept and median(kept) > MOST else []
+    if not kept or median(kept) <= MOST:
+        return []
+    known, last = {}, set[int]()
+    for day in sorted(saves):
+        known[day] = last
+        # After a file that holds only a part of them, the old records are no news.
+        last = saves[day] if len(saves[day]) > MOST * len(last) else last | saves[day]
+    return [mark in known[day] for day, mark in marked]
+
+
+def takes_in_new_things(table: Table, again: list[bool], since: dt.date) -> bool:
+    """Whether the records that are new in a save are about something new, by the texts that tell its records apart.
+    Else the app asks about the same things again every day, and its answers may be in the numbers."""
+    saves: dict[dt.date, list[dict[str, Any]]] = defaultdict(list)
+    changes = 0
+    for (day, fields), is_copy in zip(table.rows, again, strict=False):
+        if day < since:
+            saves[day].append(fields)
+            changes += not is_copy
+    first, *later = [saves[day] for day in sorted(saves)] or [[]]
+    if not later or len(later[-1]) < MIN_RECORDS:
+        return False
+
+    def texts(save: list[dict[str, Any]], name: str) -> set[str]:
+        values = (fields.get(name) for fields in save)
+        return {value for value in values if isinstance(value, str) and not is_time(value)}
+
+    names = [name for name in later[-1][-1] if len(texts(later[-1], name)) >= NEARLY_ALL * len(later[-1])]
+    things = [len(set[str]().union(*(texts(save, name) for save in later)) - texts(first, name)) for name in names]
+    return 0 < changes - len(first) <= MANY_TIMES * min(things, default=0)
 
 
 def compare_rows(
@@ -170,11 +206,25 @@ def compare_rows(
     result = Comparison(table, since, len(before), len(after), days_before, days_after)
     if not result.enough:
         return result
+    days = [day for day, _ in rows]
+    result.last = max(day for day in days if day < since + dt.timedelta(days=days_after))
+    result.per_day = records_a_day(result, days)
     for name in dict.fromkeys(name for record in before + after for name in record):
         if is_wanted(full_name(table, name), wanted):
             old, new = ([record.get(name) for record in records] for records in (before, after))
             compare_field(result, name, old, new, chosen=bool(wanted))
     return result
+
+
+def records_a_day(item: Comparison, days: list[dt.date]) -> tuple[float, float] | None:
+    """From the second save on, because the first one can hold the whole past. A save without news counts as a day."""
+    saves = [day for day, _ in item.table.rows]
+    start = max(min(saves) + A_DAY, item.since - dt.timedelta(days=item.days_before))
+    end = min(max(saves) + A_DAY, item.since + dt.timedelta(days=item.days_after))
+    if min(item.since - start, end - item.since) < A_WEEK:
+        return None
+    before, after = sum(start <= day < item.since for day in days), sum(item.since <= day < end for day in days)
+    return before / (item.since - start).days, after / (end - item.since).days
 
 
 def nearest(side: list[tuple[int, dict[str, Any]]]) -> tuple[int, list[dict[str, Any]]]:
@@ -232,20 +282,6 @@ def is_new_model(change: Change) -> bool:
     value = json.loads(change.value)
     is_name = isinstance(value, str) and ("model" in change.field.lower() or MODEL_NAME.fullmatch(value) is not None)
     return is_name and change.before == 0
-
-
-def is_dated(value: Any) -> bool:
-    if not isinstance(value, str) or len(value) > MAX_DATE:
-        return False
-    return any(date.search(value) for date in (ANY_DAY, YEAR_LAST))
-
-
-def is_time(value: Any) -> bool:
-    """In a field such as `week` or `reading_time`, 42, "Monday" and "5 min" say as little as a date."""
-    if not isinstance(value, str):
-        return isinstance(value, int | float) and not isinstance(value, bool)
-    words = re.findall(r"[^\W\d_]+", value.lower())
-    return is_dated(value) or (re.search(r"\w", value) is not None and all(map(TIME_WORD.fullmatch, words)))
 
 
 def emptied(name: str, old: list[Any], new: list[Any]) -> Change:

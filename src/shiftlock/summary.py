@@ -224,9 +224,12 @@ def health_summary(comparisons: list[Comparison], models: list[str], left_out: l
                 f"A comparison needs at least {MIN_RECORDS} on each side, within a year."
             )
         else:
+            nothing, question = "Nothing", "Does the job still run, and is this copy up to date?"
+            if best.repeats:
+                nothing, question = "Nothing new", "Does the AI step still run?"
             lines.append(
-                f"Nothing was saved since then, after {best.before} record(s) in the {best.days_before} days before, "
-                f"by {best.table.dated_by}. Does the job still run, and is this copy up to date?"
+                f"{nothing} was saved since then, after {best.before} record(s) in the {best.days_before} days before, "
+                f"by {best.table.dated_by}. {question}"
             )
         lines += [line.strip() for line in missing(best)]
     elif any(item.alarms for item in compared):
@@ -275,7 +278,8 @@ def what_changed(item: Comparison) -> list[str]:
     days = [f"in the {number} days " for number in (item.days_before, item.days_after)]
     if item.days_before == item.days_after == WINDOW.days:
         days = ["", ""]
-    counts = f"{item.before} records {days[0]}before and {item.after} {days[1]}after, by {item.table.dated_by}"
+    counts = f"{item.before} records {days[0]}before and {item.after} {days[1]}after, up to {item.last}"
+    counts += f", by {item.table.dated_by}"
     title = clean(" ".join(filter(None, (item.table.files, item.table.name))))
     return [f"{title}: {counts}" if title else counts, *lines, *missing(item)]
 
@@ -285,10 +289,20 @@ def missing(item: Comparison) -> list[str]:
     if item.table.undated:
         lines.append(f"  {item.table.undated} record(s) have no date, so they were left out.")
     if item.repeats:
-        copies = f"{item.repeats} more since then had been saved on an earlier day, word for word"
+        copies = f"{item.repeats} more since then had been saved on an earlier day{item.same}"
         lines.append(f"  {copies}, so they were left out.")
+    if twice := sum(day >= item.since for day in item.table.copies):
+        lines.append(f"  {twice} more since then stand in an earlier file too, so each counts once.")
     if item.too_much_left_out:
         lines.append("  This is no all-clear: a break could be in the records that were left out.")
+    if item.has_far_fewer and item.per_day:
+        before, after = item.per_day
+        unit, times = ("day", 1) if before >= 1 else ("month", 30)
+        was, now = (f"{number * times:,.{0 if number * times >= 10 else 1}f}" for number in (before, after))
+        lines.append(
+            f"  Only {now} records a {unit} since then, before that {was}. "
+            "Does your app skip answers that it can't read?"
+        )
     return lines
 
 
