@@ -729,3 +729,109 @@ def test_a_long_value_is_cut() -> None:
     result = check(saved(good, lambda number: good(number) | {"summary": text}))
     assert result.exit_code == ExitCode.NO_GO and "I'm sorry" in result.output, result.output
     assert "with this request" not in result.output
+
+
+def every_night(records: Records) -> None:
+    """The app saves all its records again, in a file of that day."""
+    for last in range(1, len(records) + 1):
+        day = records[last - 1]["created_at"][:10]
+        write(f"nights/{day}.json", [record | {"created_at": None} for record in records[:last]])
+
+
+def test_old_records_that_are_saved_again_hide_no_break() -> None:
+    """In every file since then, most of the records are the old model's."""
+    every_night(saved(good, lambda number: good(number) | {"label": None}, days=20))
+    result = health("nights", "--since", str(CHANGE))
+    assert result.exit_code == ExitCode.NO_GO, result.output
+    assert "label: empty in 0% -> 100%" in result.output
+    assert "20 records before and 20 after" in result.output
+    copies = "590 more since then had been saved on an earlier day, word for word, so they were left out."
+    assert copies in result.output
+
+
+def test_healthy_data_that_are_saved_again_every_night_are_quiet() -> None:
+    every_night(saved(good, good, days=20))
+    result = health("nights", "--since", str(CHANGE))
+    assert result.exit_code == ExitCode.GO, result.output
+    assert "Nothing went empty or took over in 4 field(s)." in result.output
+    assert "20 records before and 20 after" in result.output
+
+
+def test_old_records_alone_are_no_all_clear() -> None:
+    every_night(saved(good, good, days=20)[:25])
+    result = health("nights", "--since", str(CHANGE))
+    assert result.exit_code == ExitCode.INCONCLUSIVE, result.output
+    assert "5 record(s) since then and 20 before" in result.output and "at least 14" in result.output
+    assert "110 more since then had been saved on an earlier day, word for word" in result.output
+
+
+@pytest.mark.parametrize("change", [0, 1])
+def test_a_break_in_answers_about_the_same_things_is_still_found(change: int) -> None:
+    """The model is asked about the same companies every day. If it says the same again, that only looks like a copy."""
+    for number in range(-20, 20):
+        moods = ["good", "bad", "mixed"] if number < 0 else ["mixed"]
+        companies = [{"company": f"Company {n}", "mood": moods[(n + number * change) % len(moods)]} for n in range(9)]
+        write(f"nights/{CHANGE + dt.timedelta(days=number)}.json", companies)
+    result = health("nights", "--since", str(CHANGE))
+    assert result.exit_code == ExitCode.NO_GO, result.output
+    assert 'mood: "mixed" in 33% -> 100%' in result.output and "180 records before and 180 after" in result.output
+
+
+def test_what_the_app_did_before_that_day_tells_whether_it_asks_again() -> None:
+    """The new model says the same every day, about the same companies. The old one didn't."""
+    for number in range(-20, 25):
+        moods = [["good", "bad", "mixed"][(n + min(number, 0)) % 3] for n in range(9)]
+        companies = [{"company": f"Company {n}", "mood": mood} for n, mood in enumerate(moods)]
+        write(f"nights/{CHANGE + dt.timedelta(days=number)}.json", companies)
+    result = health("nights", "--since", str(CHANGE))
+    assert result.exit_code == ExitCode.GO, result.output
+    assert "180 records before and 225 after" in result.output
+
+
+def test_an_app_that_was_growing_fast_saves_its_old_records_again_too() -> None:
+    records = saved(good, lambda number: good(number) | {"label": None}, days=50)
+    known = {-3: 5, -2: 15, -1: 45} | {number: 46 + number for number in range(20)}
+    for number, count in known.items():
+        some = records[:count] if number < 0 else [*records[:45], *records[50 : 51 + number]]
+        write(f"nights/{CHANGE + dt.timedelta(days=number)}.json", [item | {"created_at": None} for item in some])
+    result = health("nights", "--since", str(CHANGE))
+    assert result.exit_code == ExitCode.NO_GO, result.output
+    assert "45 records before and 20 after" in result.output and "label: empty in 0% -> 100%" in result.output
+
+
+@pytest.mark.parametrize(("new", "said"), [(1, "29 records before and 20 after"), (8, "200 records before and 200")])
+def test_most_records_have_to_stay_for_the_next_file(new: int, said: str) -> None:
+    """Every file holds ten records."""
+    records = [record | {"created_at": None} for record in saved(good, good, days=180)]
+    for number in range(40):
+        write(f"nights/{CHANGE + dt.timedelta(days=number - 20)}.json", records[number * new : number * new + 10])
+    result = health("nights", "--since", str(CHANGE))
+    assert result.exit_code == ExitCode.GO and said in result.output, result.output
+    assert ("word for word" in result.output) == (new == 1)
+
+
+def test_one_unreadable_file_hides_nothing_if_the_next_one_holds_the_same() -> None:
+    every_night(saved(good, good, days=20))
+    Path(f"nights/{CHANGE}.json").write_text("{not json", encoding="utf-8")
+    result = health("nights", "--since", str(CHANGE))
+    assert result.exit_code == ExitCode.GO, result.output
+    assert "no all-clear" not in result.output
+
+
+def test_records_that_differ_only_in_a_list_are_no_copies() -> None:
+    for number in range(-20, 20):
+        articles = [{"title": f"Post {number}.{n}"} for n in range(3)]
+        write(f"nights/{CHANGE + dt.timedelta(days=number)}.json", {"count": 3, "articles": articles})
+    result = health("nights", "--since", str(CHANGE), "--field", "articles")
+    assert result.exit_code == ExitCode.GO, result.output
+    assert "nights/*.json (20 before, 20 after)" in result.output.replace("*.json", "nights/*.json", 1)
+
+
+def test_a_few_records_that_come_again_change_nothing() -> None:
+    records = saved(good, good, days=20)
+    for record in records:
+        write(f"nights/{record['created_at'][:10]}.json", [record | {"created_at": None}] * 2)
+    write(f"nights/{CHANGE + dt.timedelta(days=30)}.json", [record | {"created_at": None} for record in records[:15]])
+    result = health("nights", "--since", str(CHANGE))
+    assert result.exit_code == ExitCode.GO, result.output
+    assert "40 records before and 55 after" in result.output and "word for word" not in result.output

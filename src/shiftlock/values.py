@@ -2,7 +2,7 @@
 
 import json
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Iterator
 from itertools import chain
 from typing import Any
@@ -54,21 +54,48 @@ def repeated_labels(requests: Iterable[list[Completion]]) -> set[Label]:
     return {(place, text) for (place, text), count in given.items() if count > 1 and not is_sentence(text)}
 
 
+def places_of_whole_numbers(requests: Iterable[list[Completion]]) -> set[str]:
+    """Where the old model never wrote a decimal number, whatever the request. The code may rely on that."""
+    seen: dict[str, set[type]] = defaultdict(set)
+    for answers in requests:
+        for place, number in chain.from_iterable(map(numbers_of, answers)):
+            seen[place].add(type(number))
+    return {place for place, kinds in seen.items() if kinds == {int}}
+
+
+def with_decimals(answer: Completion, places: Collection[str]) -> dict[str, float]:
+    """The first whole number in each of these places that is written with decimals now, such as 48.0."""
+    found = [(place, value) for place, value in numbers_of(answer) if place in places and isinstance(value, float)]
+    return {place: value for place, value in reversed(found) if value.is_integer()}
+
+
+def numbers_of(answer: Completion) -> Iterator[tuple[str, int | float]]:
+    """Every number with its place."""
+    content = content_of(answer)
+    for place, value in values_by_place("", content[1] if content else None):
+        if isinstance(value, int | float):
+            yield place, value
+
+
 def texts_of(answer: Completion) -> Iterator[Label]:
     content = content_of(answer)
     yield from texts_by_place("", content[1] if content else answer.text)
 
 
 def texts_by_place(place: str, value: Any) -> Iterator[Label]:
+    return ((where, text.strip()) for where, text in values_by_place(place, value) if isinstance(text, str))
+
+
+def values_by_place(place: str, value: Any) -> Iterator[tuple[str, Any]]:
     """All items of a list stand in the place of the list."""
-    if isinstance(value, str):
-        yield place, value.strip()
-    elif isinstance(value, dict):
+    if isinstance(value, dict):
         for name, item in value.items():
-            yield from texts_by_place(f"{place}.{name}" if place else name, item)
+            yield from values_by_place(f"{place}.{name}" if place else name, item)
     elif isinstance(value, list):
         for item in value:
-            yield from texts_by_place(place, item)
+            yield from values_by_place(place, item)
+    else:
+        yield place, value
 
 
 def is_sentence(text: str) -> bool:

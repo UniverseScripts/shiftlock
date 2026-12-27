@@ -9,7 +9,17 @@ from referencing import Registry
 
 from shiftlock.config import CheckConfig
 from shiftlock.domain import CaseResult, CheckResult, Completion, Outcome, Role, TestCase
-from shiftlock.values import CODE_FENCE, Label, compare_values, content_of, is_prose, repeated_labels, shown
+from shiftlock.values import (
+    CODE_FENCE,
+    Label,
+    compare_values,
+    content_of,
+    is_prose,
+    places_of_whole_numbers,
+    repeated_labels,
+    shown,
+    with_decimals,
+)
 
 WHOLE_ANSWERS = {Outcome.COMPLETE, Outcome.REFUSED}
 SILENT_ON_CONTENT = {"answered", "not_contains", "max_latency_ms", "max_cost_usd"}
@@ -26,12 +36,13 @@ def evaluate_all(cases: list[TestCase], results: list[CaseResult], checks: list[
     cases_by_id = {case.id: case for case in cases}
     old_answers = whole_answers(results, Role.BASELINE)
     labels = repeated_labels(old_answers.values())
+    whole = places_of_whole_numbers(old_answers.values())
     scored: list[CheckResult] = []
     for result in results:
         case = cases_by_id[result.case_id]
         if result.completion.outcome in (Outcome.ERROR, Outcome.MISSING) or hit_our_limit(case, result.completion):
             continue
-        for name, blocking, passed, detail in evaluate(case, result, old_answers[case.id], checks, labels):
+        for name, blocking, passed, detail in evaluate(case, result, old_answers[case.id], checks, labels, whole):
             scored.append(
                 CheckResult(
                     case_id=result.case_id,
@@ -95,8 +106,12 @@ def evaluate(
     old_answers: list[Completion],
     checks: list[CheckConfig],
     long_labels: Collection[Label] = (),
+    whole_numbers: Collection[str] = (),
 ) -> list[Check]:
-    """Every check that fits this answer. `old_answers` are all whole answers of the old model to the same request."""
+    """Every check that fits this answer. `old_answers` are all whole answers of the old model to the same request.
+
+    The last two come from its answers to all requests: `repeated_labels` and `places_of_whole_numbers`.
+    """
     completion = result.completion
     outcomes: list[Check] = []
     if completion.outcome is Outcome.TRUNCATED:
@@ -109,7 +124,7 @@ def evaluate(
         outcomes.append(("json_valid", True, error is None, error or ""))
         content = content if error else ("json", parsed)
         if case.output_schema is not None:
-            matches, detail = schema_match(parsed, case.output_schema)
+            matches, detail = (False, "no JSON to validate") if error else schema_match(parsed, case.output_schema)
             unreadable = matches is None
             name = SCHEMA_READABLE if unreadable else "schema_match"
             outcomes.append((name, not unreadable, bool(matches), detail))
@@ -140,6 +155,10 @@ def evaluate(
             if content[0] == "json" and all(map(is_fenced, old_answers)) and not is_fenced(completion):
                 gone = "the old model put its JSON into a code fence (```), this one doesn't"
                 outcomes.append(("code_fence_as_baseline", False, False, gone))
+        if changed_numbers := with_decimals(completion, whole_numbers):
+            named = ", ".join(f"{place or 'the list'}: {number}" for place, number in changed_numbers.items())
+            told = f"{named}, and the old model only wrote whole numbers there"
+            outcomes.append(("whole_numbers_as_baseline", False, False, told))
     for check in checks:
         if check.kind != "max_cost_usd" or result.cost_usd is not None:
             outcomes.append((check_name(check), check.blocking, *configured_check(check, result)))
@@ -151,10 +170,13 @@ def parse_json(text: str | None) -> tuple[Any, str | None]:
         return json.loads(text or ""), None
     except json.JSONDecodeError as error:
         problem = f"not JSON: {error.msg} at character {error.pos}"
+    except (ValueError, RecursionError):  # a model that got stuck repeats a digit or a bracket
+        return None, "not JSON that can be read: a number is too long, or it is nested too deeply"
     fenced = CODE_FENCE.fullmatch(text or "")
-    if fenced and parse_json(fenced[1])[1] is None:
-        problem = "not JSON as it stands: a code fence (```) is wrapped around it"
-    return None, problem
+    if not fenced:
+        return None, problem
+    _, inside = parse_json(fenced[1])
+    return None, inside or "not JSON as it stands: a code fence (```) is wrapped around it"
 
 
 def is_fenced(answer: Completion) -> bool:
@@ -163,8 +185,6 @@ def is_fenced(answer: Completion) -> bool:
 
 def schema_match(parsed: Any, schema: dict[str, Any]) -> tuple[bool | None, str]:
     """None if the schema itself can't be used here. The empty registry keeps a `$ref` from downloading anything."""
-    if parsed is None:
-        return False, "no JSON to validate"
     try:
         error = next(iter(Draft202012Validator(schema, registry=Registry()).iter_errors(parsed)), None)
     except Exception as problem:

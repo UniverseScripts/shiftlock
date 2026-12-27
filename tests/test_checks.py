@@ -259,3 +259,73 @@ def test_a_code_fence_that_is_gone_is_named(asked: dict[str, str] | None) -> Non
     call = tool_call("lookup_order", order_id="A-1")
     beside = completion(fenced.text, tool_calls=[call])
     assert advisory(tool_case(), completion(tool_calls=[call]), [beside]) == {}, "the app reads the call"
+
+
+STUCK = {
+    "digits": '{"total": ' + "1" * 5000 + "}",
+    "brackets": "[" * 100_000,
+    "brackets in a code fence": "```json\n" + "[" * 100_000 + "\n```",
+}
+
+
+@pytest.mark.parametrize("asked", [None, {"type": "json_object"}])
+@pytest.mark.parametrize("text", STUCK.values(), ids=STUCK)
+def test_a_model_that_repeats_itself_fails_a_check_and_not_the_run(text: str, asked: dict[str, str] | None) -> None:
+    case = TestCase(id="c", messages=[], response_format=asked)
+    found = evaluate(case, result(completion(text)), [completion('{"total": 12}')], [])
+    checks = {name: (passed, detail) for name, _, passed, detail in found}
+    problem = "not JSON that can be read: a number is too long, or it is nested too deeply"
+    assert checks["json_valid"] == (False, problem)
+
+
+def test_null_is_an_answer_that_a_schema_can_allow() -> None:
+    allowed, other = {"type": ["object", "null"]}, {"type": "object"}
+    for schema, passed in ((allowed, True), (other, False)):
+        case = TestCase(id="c", messages=[], output_schema=schema)
+        assert outcomes(evaluate(case, result(completion("null")), [], []))["schema_match"] is passed
+    case = TestCase(id="c", messages=[], output_schema=allowed)
+    assert not outcomes(evaluate(case, result(completion("none")), [], []))["schema_match"], "no JSON at all"
+
+
+def whole_numbers(old: list[Completion], new: list[Completion]) -> dict[str, str]:
+    """What the check says for each request, `a`, `b` and so on. It passes in silence."""
+    names = "abc"[: len(old)]
+    cases = [schema_case(name).model_copy(update={"output_schema": None, "response_format": None}) for name in names]
+    sides = [(old, Role.BASELINE), (new, Role.CANDIDATE)]
+    results = [
+        result(answer, role).model_copy(update={"case_id": name})
+        for answers, role in sides
+        for name, answer in zip(names, answers, strict=True)
+    ]
+    checks = [check for check in evaluate_all(cases, results, []) if check.check == "whole_numbers_as_baseline"]
+    assert not any(check.passed or check.blocking for check in checks)
+    return {check.case_id: check.detail for check in checks}
+
+
+def says(**values: object) -> Completion:
+    return completion(json.dumps(values))
+
+
+def test_a_whole_number_that_gets_decimals_is_named() -> None:
+    """JavaScript doesn't mind. In Python, 2.0 is no place in a list, and a typed program can refuse the answer."""
+    told = whole_numbers([says(price=48), says(price=12)], [says(price=48.0), says(price=12)])
+    assert told == {"a": "price: 48.0, and the old model only wrote whole numbers there"}
+    items = whole_numbers([says(items=[{"count": 2}, {"count": 3}])], [says(items=[{"count": 2.0}, {"count": 3.0}])])
+    assert items == {"a": "items.count: 2.0, and the old model only wrote whole numbers there"}
+    told = whole_numbers([completion("[1, 2]")], [completion("[1.0, 2.0]")])
+    assert told == {"a": "the list: 1.0, and the old model only wrote whole numbers there"}
+
+
+def test_each_tool_has_its_own_numbers() -> None:
+    def calls(**numbers: float) -> Completion:
+        return completion(tool_calls=[tool_call(name, amount=number) for name, number in numbers.items()])
+
+    told = whole_numbers([calls(refund=7, charge=2.5)], [calls(refund=7.0, charge=2.0)])
+    assert told == {"a": "refund.amount: 7.0, and the old model only wrote whole numbers there"}
+
+
+def test_decimals_are_no_news_where_the_old_model_wrote_them_too() -> None:
+    assert whole_numbers([says(price=48), says(price=12.5)], [says(price=48.0), says(price=12.5)]) == {}
+    assert whole_numbers([says(price=48.0)], [says(price=48)]) == {}
+    assert whole_numbers([says(is_new=True, name="A")], [says(is_new=True, name="A", price=5.0)]) == {}
+    assert whole_numbers([says(price=48)], [says(price=48.5)]) == {}, "another value, so another check names it"

@@ -10,7 +10,8 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from email.utils import parsedate_to_datetime
 from enum import Enum
-from itertools import islice
+from itertools import islice, pairwise
+from operator import itemgetter
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -31,6 +32,7 @@ YEAR_FIRST = re.compile(r"(20\d\d)([-/.])(\d{1,2})\2(\d{1,2})(?!\d)")
 YEAR_LAST = re.compile(r"(\d{1,2})([-/.])(\d{1,2})\2(20\d\d)(?!\d)")  # the day or the month comes first
 UNIX_TIME = re.compile(r"\d{10}(\d{3})?(\.\d+)?")
 MAX_DATE = 40  # characters, with the time of the day and the time zone
+CLOCK = re.compile(r"[T\s,]+(\d{1,2}):?(\d\d)(?::?(\d\d)(?:[.,](\d{1,6}))?)?\s*([ap]m)?", re.IGNORECASE)
 MAIL_DATE = re.compile(r"[A-Z][a-z]{2}, \d{1,2} [A-Z][a-z]{2} 20\d\d")
 SECONDS = range(1_400_000_000, 2_200_000_000)  # 2014 to 2039
 # Parts of the names that say when a record was saved, the best first: the day of the run beats the day of an article.
@@ -53,10 +55,11 @@ class Held(Enum):
 @dataclass(eq=False)
 class Row:
     place: Place
-    day: dt.date | None  # from the name of the file or the key that holds this record
+    time: dt.datetime | None  # from the name of the file or the key that holds this record
     parent: "Row | None"
     fields: dict[str, Any] = field(default_factory=dict)
     held: dict[str, Any] = field(default_factory=dict)  # the lists and objects that aren't empty
+    mark: int = 0  # the same for records that are equal, word for word, with all that they hold
 
 
 @dataclass(frozen=True)
@@ -66,9 +69,11 @@ class Table:
     files: str  # empty for a file that was named directly
     name: str
     dated_by: str
-    rows: list[tuple[dt.date, dict[str, Any]]]
+    rows: list[tuple[dt.date, dict[str, Any]]]  # in the order in which they were saved
     undated: int = 0  # records that were left out, because nobody can tell from when they are
     damaged: int = 0  # records that nobody can read. For a whole file, as many as the other files hold on average
+    times: list[dt.datetime] = field(default_factory=list)  # of the rows: midnight if the data only names the day
+    marks: list[int] = field(default_factory=list)  # of the rows: the same for equal records
 
 
 def is_blank(value: Any) -> bool:
@@ -95,7 +100,8 @@ def read_tables(path: Path, date_field: str | None = None) -> tuple[list[Table],
             name = file.name if file == path else file.relative_to(path).as_posix()
             try:
                 content, bad_lines = parse(file)
-                collect(content, (files, ""), day if one_file_per_day else None, None, raw)
+                time = dt.datetime.combine(day, dt.time()) if day and one_file_per_day else None
+                collect(content, (files, ""), time, None, raw)
             except (ValueError, csv.Error, OSError, RecursionError) as error:
                 if file == path:
                     hint = "" if file.suffix.lower() in SUFFIXES else f". {READABLE}"
@@ -119,32 +125,42 @@ def read_tables(path: Path, date_field: str | None = None) -> tuple[list[Table],
         raise ConfigError(why_no_dates(path, everything, date_field))
     named = {place: find_date_field(rows) for place, rows in raw.items()}
 
-    def when(row: Row) -> tuple[dt.date | None, str]:
-        """The day of a record, and where it comes from."""
+    def when(row: Row) -> tuple[dt.datetime | None, str]:
+        """The time of a record, and where it comes from."""
         if date_field and date_field in row.fields:
-            return parse_day(row.fields[date_field]), f"`{date_field}`"
-        if row.day:
-            return row.day, "the days in the names"
+            return parse_time(row.fields[date_field]), f"`{date_field}`"
+        if row.time:
+            return row.time, "the days in the names"
         if row.parent and len(raw[row.parent.place]) > 1:
-            day, source = when(row.parent)
-            if day:
-                return day, source
+            time, source = when(row.parent)
+            if time:
+                return time, source
         name = named[row.place]
-        return (parse_day(row.fields.get(name)), f"`{name}`") if name else (None, "")
+        return (parse_time(row.fields.get(name)), f"`{name}`") if name else (None, "")
 
     tables = []
     for (files, name), rows in raw.items():
-        dated = [(day, source, row.held | row.fields) for row in rows for day, source in [when(row)] if day]
+        dated = [(time, source, row) for row in rows for time, source in [when(row)] if time]
         if dated:
-            records = [(day, fields) for day, _, fields in dated]
-            missing = 0 if name else damaged[files]
-            tables.append(Table(files, name, dated[0][1], records, len(rows) - len(dated), missing))
+            undated, missing = len(rows) - len(dated), 0 if name else damaged[files]
+            dated_by = dated[0][1]
+            dated = oldest_first(dated)
+            records = [(time.date(), row.held | row.fields) for time, _, row in dated]
+            times, marks = [time for time, *_ in dated], [row.mark for *_, row in dated]
+            tables.append(Table(files, name, dated_by, records, undated, missing, times, marks))
         elif len(rows) >= MANY:
             shown = " ".join(filter(None, (files, name))) or "the file itself"
             left_out.append(f"{shown} ({len(rows)} records without a date)")
     if not tables:
         raise ConfigError(why_no_dates(path, everything, date_field))
     return tables, left_out
+
+
+def oldest_first(dated: list[tuple[dt.datetime, str, Row]]) -> list[tuple[dt.datetime, str, Row]]:
+    """Many files start with the newest record. Then those with the same time are the wrong way round too."""
+    neighbours = [(one[0], next_one[0]) for one, next_one in pairwise(dated)]
+    newest_first = sum(one > other for one, other in neighbours) > sum(one < other for one, other in neighbours)
+    return sorted(reversed(dated) if newest_first else dated, key=itemgetter(0))
 
 
 def why_no_dates(path: Path, rows: list[Row], date_field: str | None) -> str:
@@ -246,20 +262,22 @@ def read_lines(opened: TextIO) -> tuple[list[Any], list[int]]:
     return records, damaged
 
 
-def collect(value: Any, place: Place, day: dt.date | None, parent: Row | None, raw: dict[Place, list[Row]]) -> None:
+def collect(
+    value: Any, place: Place, time: dt.datetime | None, parent: Row | None, raw: dict[Place, list[Row]]
+) -> None:
     if isinstance(value, list):
         for item in value:
-            collect(item, place, day, parent, raw)
+            collect(item, place, time, parent, raw)
     elif isinstance(value, dict) and holds_records(value):
         for key, item in value.items():
-            collect(item, place, parse_day(key) or day, parent, raw)
+            collect(item, place, parse_time(key) or time, parent, raw)
     elif isinstance(value, dict):
-        row = Row(place, day, parent)
+        row = Row(place, time, parent, mark=hash(json.dumps(value, sort_keys=True)))
         raw[place].append(row)
         files, table = place
         for name, item in flatten(value):
             if isinstance(item, list) and any(isinstance(entry, dict) for entry in item):
-                collect(item, (files, f"{table}.{name}" if table else name), day, row, raw)
+                collect(item, (files, f"{table}.{name}" if table else name), time, row, raw)
                 row.held[name] = Held.LIST
             elif item is Held.OBJECT:
                 row.held[name] = item
@@ -332,19 +350,41 @@ def is_named_like_a_date(name: str) -> bool:
 
 
 def parse_day(value: Any) -> dt.date | None:
+    time = parse_time(value)
+    return time.date() if time else None
+
+
+def parse_time(value: Any) -> dt.datetime | None:
+    """As it is written, whatever the time zone: an app saves all its records in the same one."""
     if isinstance(value, str):
-        if match := ISO_DAY.match(value.strip()):
-            return to_day(match)
-        if MAIL_DATE.match(value):
+        text = value.strip()
+        if match := ISO_DAY.match(text):
+            day = to_day(match)
+            return dt.datetime.combine(day, clock(text[match.end() :])) if day else None
+        if MAIL_DATE.match(text):
             try:
-                return parsedate_to_datetime(value).date()
+                return parsedate_to_datetime(text).replace(tzinfo=None)
             except ValueError:
                 return None
-    elif isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value):
-        seconds = int(value) // (1000 if value > SECONDS.stop else 1)
-        if seconds in SECONDS:
-            return dt.datetime.fromtimestamp(seconds, dt.UTC).date()
+    elif isinstance(value, int | float) and not isinstance(value, bool) and 0 < value < SECONDS.stop * 1000:
+        seconds = value / (1000 if value > SECONDS.stop else 1)
+        if int(seconds) in SECONDS:
+            return dt.datetime.fromtimestamp(seconds, dt.UTC).replace(tzinfo=None)
     return None
+
+
+def clock(text: str) -> dt.time:
+    """`T08:30:00.25Z`, ` 08:30` or ` 8:30 PM`. Midnight if no time can be read."""
+    found = CLOCK.match(text)
+    if not found:
+        return dt.time()
+    hour, minute, second = (int(found[part] or 0) for part in (1, 2, 3))
+    if half := found[5]:
+        hour = hour % 12 + (12 if half.lower() == "pm" else 0)
+    try:
+        return dt.time(hour, minute, second, int((found[4] or "0").ljust(6, "0")))
+    except ValueError:
+        return dt.time()
 
 
 def to_day(match: re.Match[str]) -> dt.date | None:

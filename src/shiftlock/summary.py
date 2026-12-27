@@ -284,6 +284,9 @@ def missing(item: Comparison) -> list[str]:
     lines = []
     if item.table.undated:
         lines.append(f"  {item.table.undated} record(s) have no date, so they were left out.")
+    if item.repeats:
+        copies = f"{item.repeats} more since then had been saved on an earlier day, word for word"
+        lines.append(f"  {copies}, so they were left out.")
     if item.too_much_left_out:
         lines.append("  This is no all-clear: a break could be in the records that were left out.")
     return lines
@@ -294,7 +297,8 @@ def tables(items: list[Comparison]) -> str:
     for item in items:
         name = clean(" ".join(filter(None, (item.table.files, item.table.name)))) or "the file itself"
         undated = f", {item.table.undated} without a date" if item.table.undated else ""
-        shown.append(f"{name} ({item.before} before, {item.after} after{undated})")
+        repeats = f", {item.repeats} old ones saved again" if item.repeats else ""
+        shown.append(f"{name} ({item.before} before, {item.after} after{undated}{repeats})")
     return shorten(shown)
 
 

@@ -3,12 +3,14 @@
 import datetime as dt
 import json
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from enum import StrEnum
+from itertools import pairwise
 from math import sqrt
 from pathlib import Path
+from statistics import median
 from typing import Any
 
 from shiftlock.config import CONFIG_FILE, load_config
@@ -26,6 +28,7 @@ MIN_SHARE = 0.10
 TAKES_OVER = 0.80  # a dead step says the same thing nearly every time
 MAX_LABELS = 10
 REPEATED = 3
+MOST = 0.5
 MODEL_NAME = re.compile(
     r"(?:[\w.-]+/)*(?:gpt|chatgpt|claude|gemini|gemma|llama|mistral|mixtral|qwen|deepseek|grok|o\d)-[\w.:-]+",
     re.IGNORECASE,
@@ -78,6 +81,7 @@ class Comparison:
     unsure: list[Change] = field(default_factory=list)  # with more records, this would be an alarm
     new_fields: list[str] = field(default_factory=list)
     dates: list[str] = field(default_factory=list)  # fields that the user chose, but dates can't be compared
+    repeats: int = 0  # records since then that were left out, because they had been saved on an earlier day
 
     @property
     def enough(self) -> bool:
@@ -87,7 +91,7 @@ class Comparison:
     def too_much_left_out(self) -> bool:
         """Enough records without a date, or that nobody can read, to hide a break."""
         missing = self.table.undated + self.table.damaged
-        return missing > 0 and missing >= MIN_SHIFT * (self.after + missing)
+        return missing > 0 and missing >= MIN_SHIFT * (self.after + self.repeats + missing)
 
     @property
     def is_quiet(self) -> bool:
@@ -132,7 +136,35 @@ def is_wanted(name: str, wanted: Collection[str]) -> bool:
 
 
 def compare_records(table: Table, since: dt.date, wanted: Collection[str] = ()) -> Comparison:
-    rows = sorted(table.rows, key=lambda row: row[0])
+    everything = compare_rows(table, table.rows, since, wanted)
+    again = saved_again(table, since)
+    if not again:
+        return everything
+    # Among all the old model's records in the newest files, a break in the few new ones would go unnoticed.
+    rows = [row for row, is_copy in zip(table.rows, again, strict=True) if not is_copy]
+    new = compare_rows(table, rows, since, wanted)
+    if everything.alarms and not new.alarms:
+        return everything
+    new.repeats = sum(is_copy and day >= since for (day, _), is_copy in zip(table.rows, again, strict=True))
+    return new
+
+
+def saved_again(table: Table, since: dt.date) -> list[bool]:
+    """Which records had been saved on an earlier day, if the app keeps its old records in every new file."""
+    saves: dict[dt.date, set[int]] = defaultdict(set)
+    first: dict[int, dt.date] = {}
+    marked = [(day, mark) for (day, _), mark in zip(table.rows, table.marks, strict=False)]
+    for day, mark in marked:
+        saves[day].add(mark)
+        first[mark] = min(day, first.get(mark, day))
+    before = [saves[day] for day in sorted(saves) if day < since]
+    kept = [len(save & next_save) / len(save) for save, next_save in pairwise(before)]
+    return [first[mark] < day for day, mark in marked] if kept and median(kept) > MOST else []
+
+
+def compare_rows(
+    table: Table, rows: list[tuple[dt.date, dict[str, Any]]], since: dt.date, wanted: Collection[str]
+) -> Comparison:
     days_before, before = nearest([((since - day).days, fields) for day, fields in rows if day < since])
     days_after, after = nearest([((day - since).days + 1, fields) for day, fields in rows if day >= since])
     result = Comparison(table, since, len(before), len(after), days_before, days_after)
