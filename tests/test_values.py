@@ -1,7 +1,9 @@
+import json
+
 import pytest
 
 from shiftlock.domain import Completion, ToolCall
-from shiftlock.values import compare_values, content_of, same
+from shiftlock.values import compare_values, content_of, repeated_labels, same
 from tests.conftest import completion, tool_call
 
 LONG = "The customer wants the money back because the parcel came late."
@@ -54,6 +56,11 @@ def test_short_values_are_compared_with_every_old_answer(old: list[object], new:
         ({"why": [LONG, "Late."]}, {"why": [OTHER]}, [], True),
         ({"why": [LONG]}, {"why": [OTHER, ""]}, [f'why: ["{LONG[:35]}... -> ["{OTHER}",...'], False),
         ({"why": LONG}, {"why": 5}, [f'why: "{LONG[:36]}... -> 5'], False),
+        ({"why": None}, {"why": LONG}, [], True),
+        ({}, {"why": LONG}, [], True),
+        ({"why": 5}, {"why": LONG}, [f'why: 5 -> "{LONG[:36]}...'], False),
+        ({"why": {"a": 1}}, {"why": LONG}, [f'why: {{"a": 1}} -> "{LONG[:36]}...'], False),
+        ({"why": [{"a": 1}]}, {"why": [LONG]}, [f'why: [{{"a": 1}}] -> ["{LONG[:35]}...'], False),
     ],
 )
 def test_longer_texts_are_left_to_the_reader(old: object, new: object, changed: list[str], other_wording: bool) -> None:
@@ -103,3 +110,48 @@ def test_what_an_answer_holds() -> None:
 def test_half_an_emoji_can_be_shown_and_saved() -> None:
     [line], _ = compare_values({"a": "\ud83d"}, [{"a": "x"}])
     assert line.encode()
+
+
+def test_json_that_is_packed_into_a_text_is_a_change() -> None:
+    old = {"label": "spam", "why": LONG}
+    [change], other_wording = compare_values(json.dumps(old), [old])
+    assert change.startswith("answer: {") and not other_wording
+    assert compare_values(json.dumps(old), [old, LONG]) == ([], True), "the old model gave a text once, too"
+
+
+BILLING, REFUNDS = "Billing and payment problems", "Refunds and returned goods"
+
+
+def test_a_long_label_is_a_value_and_no_wording() -> None:
+    old, new = {"tags": [BILLING], "why": LONG}, {"tags": [REFUNDS], "why": OTHER}
+    assert compare_values(new, [old]) == ([], True)
+    assert compare_values(new, [old], {("tags", BILLING)}) == ([f'tags: ["{BILLING}"] -> ["{REFUNDS}"]'], True)
+    for elsewhere in (("why", BILLING), ("tags", OTHER)):
+        assert compare_values(new, [old], {elsewhere}) == ([], True), "another place, another text"
+    known = [f'tags: ["{BILLING}"] -> ["{REFUNDS}"]']
+    assert compare_values(new, [old], {("tags", REFUNDS)}) == (known, True), "the old model gave it to other requests"
+    listed = [{"topic": BILLING, "n": 1}], [{"topic": REFUNDS, "n": 1}]
+    assert compare_values(listed[1], [listed[0]], {("topic", BILLING)})[0] == [f'[0].topic: "{BILLING}" -> "{REFUNDS}"']
+
+
+def test_a_label_is_a_text_that_several_requests_got() -> None:
+    def labels(*requests: list[Completion]) -> set[tuple[str, str]]:
+        return repeated_labels(requests)
+
+    topic = [completion(json.dumps({"mail": {"topic": BILLING}}))]
+    call = [completion(tool_calls=[tool_call("open", about=BILLING)])]
+    assert labels(topic, topic) == {("mail.topic", BILLING)}
+    listed = [completion(json.dumps({"tags": ["new", BILLING]}))]
+    assert labels(listed, listed) == {("tags", "new"), ("tags", BILLING)}
+    assert labels(call, call) == {("open.about", BILLING)}
+    assert labels([completion(BILLING)], [completion(f" {BILLING}\n")]) == {("", BILLING)}
+    assert labels([completion(json.dumps([{"topic": BILLING}, {"topic": BILLING}]))]) == set(), "one request"
+    assert labels(topic * 3, call) == set(), "one request, and another place"
+    for sentence in (
+        "Hello! How can I help you today?",
+        "I am sorry, I can not help.",
+        "a b c d\ne",
+        "很抱歉。",
+        "word " * 13,
+    ):
+        assert labels([completion(sentence)], [completion(sentence)]) == set(), sentence

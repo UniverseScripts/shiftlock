@@ -36,7 +36,7 @@ from shiftlock.security import (
     redact,
     write_private_file,
 )
-from shiftlock.suite import save_suite, untested_settings
+from shiftlock.suite import save_suite, untested_settings, without_copies
 from shiftlock.summary import (
     ACT_ON,
     decision_summary,
@@ -233,6 +233,9 @@ def import_suite(
         say(f"skipped {issue}", err=True)
     if not result.cases:
         raise SuiteImportError(f"no valid cases in {file}")
+    models = Counter(case.logged_models[0] for case in result.cases if case.logged_models)
+    read, result.cases = len(result.cases), without_copies(result.cases)
+    copies = read - len(result.cases)
     cases = result.cases
     if result.flagged:
         names = name_some([case.id for case in result.flagged])
@@ -254,7 +257,10 @@ def import_suite(
     dropped = len(result.cases) - len(cases)
     left_out = f", {dropped} left out because of emails or phone numbers" if dropped else ""
     say(f"Imported {len(cases)} case(s) to {path} ({len(result.issues)} skipped{left_out}).")
-    if models := Counter(case.logged_models[0] for case in cases if case.logged_models):
+    if copies:
+        name = "copy" if copies == 1 else "copies"
+        say(f"  - {copies} {name} of a request left out: asking the same twice costs more and proves nothing more")
+    if models:
         named = ", ".join(f"{model} ({count})" for model, count in models.most_common())
         say(f"Models in the file: {named}.")
     if answered := sum(logged_answer(case) is not None for case in cases):

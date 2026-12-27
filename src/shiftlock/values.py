@@ -2,7 +2,8 @@
 
 import json
 import re
-from collections.abc import Iterator
+from collections import Counter
+from collections.abc import Collection, Iterable, Iterator
 from itertools import chain
 from typing import Any
 
@@ -14,9 +15,13 @@ MAX_LABEL_WORDS = 3
 UNSPACED = re.compile(r"[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]")
 MAX_UNSPACED_LETTERS = 12
 MAX_SHOWN = 40
+MAX_LONG_LABEL = 60
+SENTENCE_ENDS = (".", "!", "?", ":", "…", "\u3002", "\uff01", "\uff1f")  # the last three: Chinese and Japanese
 LEFT_OUT = object()
 
 Content = tuple[str | tuple[str, ...], Any]
+Label = tuple[str, str]
+"""Where a text stands, such as `mail.topic`, and what it says."""
 
 
 def content_of(answer: Completion) -> Content | None:
@@ -39,12 +44,48 @@ def content_of(answer: Completion) -> Content | None:
     return ("json", parsed) if isinstance(parsed, dict | list) else None
 
 
-def compare_values(new: Any, old_answers: list[Any]) -> tuple[list[str], bool]:
-    """What the old model never said to this request, and whether longer texts differ: only a person can judge those."""
+def repeated_labels(requests: Iterable[list[Completion]]) -> set[Label]:
+    """The texts that the old model gave to more than one request in the same place.
+
+    A program may look them up in a list, however many words they have: "Billing and payment problems". A sentence that
+    comes again, such as a greeting, is no label.
+    """
+    given = Counter(label for answers in requests for label in {one for answer in answers for one in texts_of(answer)})
+    return {(place, text) for (place, text), count in given.items() if count > 1 and not is_sentence(text)}
+
+
+def texts_of(answer: Completion) -> Iterator[Label]:
+    content = content_of(answer)
+    yield from texts_by_place("", content[1] if content else answer.text)
+
+
+def texts_by_place(place: str, value: Any) -> Iterator[Label]:
+    """All items of a list stand in the place of the list."""
+    if isinstance(value, str):
+        yield place, value.strip()
+    elif isinstance(value, dict):
+        for name, item in value.items():
+            yield from texts_by_place(f"{place}.{name}" if place else name, item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from texts_by_place(place, item)
+
+
+def is_sentence(text: str) -> bool:
+    return len(text) > MAX_LONG_LABEL or "\n" in text or text.endswith(SENTENCE_ENDS)
+
+
+def compare_values(new: Any, old_answers: list[Any], labels: Collection[Label] = ()) -> tuple[list[str], bool]:
+    """What the old model never said to this request, and whether longer texts differ: only a person can judge those.
+
+    `labels` are the longer texts that a program can judge all the same, from `repeated_labels`.
+    """
     changed: list[str] = []
     other_wording = False
     for path, value, known in differences("", new, old_answers):
-        if is_other_wording(value, known):
+        place = re.sub(r"\[\d+\]", "", path).lstrip(".")
+        texts = chain.from_iterable(map(texts_in, (value, *known)))
+        if is_other_wording(value, known) and not any((place, text.strip()) in labels for text in texts):
             other_wording = True
         else:
             usual = next((old for old in known if old is not LEFT_OUT), LEFT_OUT)
@@ -83,10 +124,18 @@ def same(one: Any, other: Any) -> bool:
 
 
 def is_other_wording(new: Any, olds: list[Any]) -> bool:
+    """A longer text where the old model gave a text or nothing. In place of an object or a number it is a change."""
     texts = texts_in(new)
     return (
-        bool(texts) and all(text.strip() for text in texts) and any(map(is_prose, chain(texts, *map(texts_in, olds))))
+        bool(texts)
+        and all(text.strip() for text in texts)
+        and any(texts_in(old) or is_nothing(old) for old in olds)
+        and any(map(is_prose, chain(texts, *map(texts_in, olds))))
     )
+
+
+def is_nothing(value: Any) -> bool:
+    return value is LEFT_OUT or value in (None, [], {})
 
 
 def texts_in(value: Any) -> list[str]:

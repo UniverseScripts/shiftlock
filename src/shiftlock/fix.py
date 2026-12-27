@@ -177,7 +177,7 @@ def suggest_fix(
     """One change for all that goes wrong with these requests, on top of the user's planned fix.
 
     An API reports one problem per request, so one known error is enough to look up all the others. `cut_off` names the
-    requests whose answer hit the token limit, and `default_limit` is the limit of those that have none of their own.
+    requests whose answer hit the token limit, and a new limit is never below `default_limit`.
     """
     refused = [
         known
@@ -215,15 +215,18 @@ def suggest_fix(
 
 
 def higher_limit(model: str, cases: list[TestCase], cut_off: Collection[str], default_limit: int) -> dict[str, int]:
-    """A fix is the same for every request, so the new limit is at least as high as any that stands in one."""
-    limits = {case.id: case.max_tokens or default_limit for case in cases}
+    """A fix is the same for every request with a limit, so the new one is at least as high as any that stands there."""
+    limits = {case.id: case.max_tokens for case in cases if case.max_tokens is not None}
+    too_low = [case_id for case_id in cut_off if case_id in limits]
+    if not too_low:
+        return {}
     if model.startswith("claude-"):
         name = "max_tokens"
     elif model.startswith(NEWER_OPENAI_MODELS):
         name = "max_completion_tokens"
     else:
-        name = next(case.max_tokens_field for case in cases if case.id in cut_off)
-    return {name: max(default_limit, *limits.values(), *(2 * limits[case_id] for case_id in cut_off))}
+        name = next(case.max_tokens_field for case in cases if case.id in too_low)
+    return {name: max(default_limit, *limits.values(), *(2 * limits[case_id] for case_id in too_low))}
 
 
 def sends(case: TestCase, setting: str) -> bool:
@@ -245,6 +248,7 @@ def sends(case: TestCase, setting: str) -> bool:
 
 
 def apply_fix(case: TestCase, fix: FixConfig) -> TestCase:
+    """A token limit replaces the one in the request. A request without a limit stays without one."""
     changes: dict[str, object] = {}
     settings = {name: value for name, value in case.settings.items() if name not in fix.remove}
     if "temperature" in fix.remove:
@@ -255,8 +259,8 @@ def apply_fix(case: TestCase, fix: FixConfig) -> TestCase:
     for name, value in fix.set.items():
         if name == "temperature":
             changes["temperature"] = value
-        elif name in ("max_tokens", "max_completion_tokens"):
-            changes |= {"max_tokens_field": name, "max_tokens": value}
+        elif name in TOKEN_LIMITS:
+            changes |= {"max_tokens_field": name, "max_tokens": value} if case.max_tokens is not None else {}
         else:
             settings[name] = value
     return case.model_copy(update={**changes, "settings": settings})
@@ -270,7 +274,11 @@ def apply_fix_to_suite(cases: list[TestCase], fix: FixConfig) -> list[TestCase]:
 
 
 def describe(fix: FixConfig) -> str:
-    parts = [f"set {name}={value if isinstance(value, str) else json.dumps(value)}" for name, value in fix.set.items()]
+    parts = [
+        f"set {name}={value if isinstance(value, str) else json.dumps(value)}"
+        + (" in requests that have a limit" if name in TOKEN_LIMITS else "")
+        for name, value in fix.set.items()
+    ]
     for name in fix.remove:
         renamed = name == "max_tokens" and "max_completion_tokens" not in fix.set
         parts.append(f"rename {name} to max_completion_tokens" if renamed else f"remove {name}")

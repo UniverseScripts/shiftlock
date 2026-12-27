@@ -9,6 +9,7 @@ import pytest
 
 from shiftlock import assistant, compare
 from shiftlock.assistant import Assistant
+from shiftlock.config import Config
 from shiftlock.domain import Completion, TestCase
 from shiftlock.errors import ConfigError, MissingKeyError, ProviderError
 from shiftlock.mcp import Server
@@ -192,6 +193,31 @@ def test_a_user_who_interrupts_the_assistant_also_stops_the_paid_check(
     server.serve(client(), target := io.StringIO())  # type: ignore[arg-type]
     assert len(provider.calls) == calls
     assert target.getvalue() == "" or tool["name"] == "find_retiring_models"
+
+
+def test_an_interruption_during_the_set_up_is_not_lost(helper: Assistant, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Reading the requests and the prices takes a moment, and the check must not start as if nothing had happened."""
+    Path("shiftlock.yaml").write_text(CONFIG + "concurrency: 1\n", encoding="utf-8")
+    released, setting_up, make_plan = Event(), Event(), assistant.make_plan
+    provider = block_until(released, monkeypatch)
+
+    def slow_plan(config: Config) -> object:
+        setting_up.set()
+        time.sleep(0.2)
+        return make_plan(config)
+
+    monkeypatch.setattr(assistant, "make_plan", slow_plan)
+
+    def client() -> Iterator[str]:
+        yield json.dumps({"id": 1, "method": "tools/call", "params": RUN})
+        assert setting_up.wait(10)
+        yield json.dumps(cancel(""))
+        released.set()
+        assert helper.check
+        helper.check.thread.join(10)
+
+    Server(helper.tools(), "").serve(client(), io.StringIO())  # type: ignore[arg-type]
+    assert len(provider.calls) <= 1
 
 
 def test_a_cancel_that_comes_too_late_stops_nothing(helper: Assistant, monkeypatch: pytest.MonkeyPatch) -> None:

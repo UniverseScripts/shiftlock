@@ -243,3 +243,19 @@ def test_many_changes_are_cut_short() -> None:
     case = tool_case().model_copy(update={"tools": []})
     [detail] = advisory(case, completion(json.dumps(new)), [completion(json.dumps(old))]).values()
     assert detail == "a: 1 -> 2; b: 1 -> 2; c: 1 -> 2; d: 1 -> 2; e: 1 -> 2; and 3 more"
+
+
+@pytest.mark.parametrize("asked", [{"type": "json_object"}, None])
+def test_a_code_fence_that_is_gone_is_named(asked: dict[str, str] | None) -> None:
+    """Code that cuts the JSON out of its fence finds nothing any more."""
+    case = tool_case().model_copy(update={"tools": [], "response_format": asked})
+    bare, fenced = completion('{"intent": "refund"}'), completion('```json\n{"intent": "refund"}\n```')
+    [(name, detail)] = advisory(case, bare, [fenced] * 3).items()
+    assert name == "code_fence_as_baseline" and "code fence" in detail
+    for known in ([fenced, bare], [bare], [completion("Sorry?")], []):
+        assert "code_fence_as_baseline" not in advisory(case, bare, known)
+    assert "code_fence_as_baseline" not in advisory(case, fenced, [fenced])
+    assert "code_fence_as_baseline" not in advisory(case, bare, [fenced], Role.BASELINE)
+    call = tool_call("lookup_order", order_id="A-1")
+    beside = completion(fenced.text, tool_calls=[call])
+    assert advisory(tool_case(), completion(tool_calls=[call]), [beside]) == {}, "the app reads the call"

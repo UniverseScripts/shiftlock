@@ -133,9 +133,11 @@ class Assistant:
             raise ConfigError("There is no check yet. Use estimate_check, then run_check.") from None
 
     def stop_check(self) -> str:
-        if not (self.check and self.check.running):
+        with self._starting:  # a check that is still being set up gets stopped as well
+            check = self.check
+        if not (check and check.running):
             return "No check is running."
-        self.check.progress.stop = True
+        check.progress.stop = True
         return "Stopping. Calls that are already under way still finish; nothing more is sent. Then call get_check."
 
     def close(self) -> None:
