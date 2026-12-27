@@ -8,7 +8,16 @@ from jsonschema import Draft202012Validator
 from referencing import Registry
 
 from shiftlock.config import CheckConfig
-from shiftlock.domain import CaseResult, CheckResult, Completion, Outcome, Role, TestCase
+from shiftlock.domain import (
+    CaseResult,
+    CheckResult,
+    Completion,
+    Outcome,
+    Role,
+    TestCase,
+    UnreadableError,
+    read_json,
+)
 from shiftlock.values import (
     CODE_FENCE,
     Label,
@@ -167,11 +176,11 @@ def evaluate(
 
 def parse_json(text: str | None) -> tuple[Any, str | None]:
     try:
-        return json.loads(text or ""), None
+        return read_json(text or ""), None
     except json.JSONDecodeError as error:
         problem = f"not JSON: {error.msg} at character {error.pos}"
-    except (ValueError, RecursionError):  # a model that got stuck repeats a digit or a bracket
-        return None, "not JSON that can be read: a number is too long, or it is nested too deeply"
+    except UnreadableError as error:
+        return None, f"not JSON that can be read: {error}"
     fenced = CODE_FENCE.fullmatch(text or "")
     if not fenced:
         return None, problem
