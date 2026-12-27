@@ -191,7 +191,7 @@ class Server:
 
     def _send(self, target: TextIO, message: Message) -> None:
         # The client may be gone by the time a slow tool answers.
-        with self._writing, contextlib.suppress(BrokenPipeError, ValueError):
+        with self._writing, contextlib.suppress(OSError, ValueError):
             target.write(json.dumps(message, ensure_ascii=False) + "\n")
             target.flush()
 
