@@ -8,7 +8,7 @@ import pytest
 
 from shiftlock.domain import Completion, TestCase
 from shiftlock.providers import unsendable, unsent_settings
-from shiftlock.suite import SUITES, save_suite
+from shiftlock.suite import SUITES, save_suite, untested_settings
 from tests.conftest import LOOKUP_TOOL, claude_with_fake_api, completion
 from tests.test_answers import GOOD, Models, invoke, models, refusal, report, request  # noqa: F401
 
@@ -391,3 +391,16 @@ def test_the_suite_file_is_left_as_it_is(to_claude: Models) -> None:
     before = (SUITES / "default.jsonl").read_bytes()
     invoke("run", "--yes")
     assert (SUITES / "default.jsonl").read_bytes() == before
+
+
+def test_only_settings_that_can_change_an_answer_are_named() -> None:
+    who_asked = {"user": "u-1", "safety_identifier": "s-1", "prompt_cache_key": "k"}
+    as_usual = {"presence_penalty": 0, "frequency_penalty": 0, "logprobs": False}
+    messages = [{"role": "user", "content": "Hi."}]
+    cases = [TestCase(id="a", messages=messages, settings=who_asked | as_usual)]
+    assert untested_settings(cases, ["anthropic"]) == []
+    cases.append(TestCase(id="b", messages=messages, settings=who_asked | {"seed": 0, "presence_penalty": 0.5}))
+    assert untested_settings(cases, ["anthropic"]) == ["not tested: presence_penalty (1 case(s)), seed (1 case(s))"]
+    assert untested_settings(cases, ["openai"]) == []
+    json_mode = TestCase(id="c", messages=messages, response_format={"type": "json_object"})
+    assert untested_settings([json_mode], ["anthropic"]) == ["not tested: JSON mode (1 case(s))"]

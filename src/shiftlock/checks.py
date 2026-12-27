@@ -54,7 +54,7 @@ def evaluate_all(cases: list[TestCase], results: list[CaseResult], checks: list[
     old_answers = whole_answers(results, Role.BASELINE)
     labels = repeated_labels(old_answers.values())
     whole = places_of_whole_numbers(old_answers.values())
-    built = structures(cases, old_answers)
+    built = structures(cases, old_answers, whole_answers(results, Role.CANDIDATE))
     scored: list[CheckResult] = []
     for result in results:
         case = cases_by_id[result.case_id]
@@ -91,14 +91,18 @@ def with_slips_as_advice(checks: list[CheckResult], built: dict[str, Structure])
         if len(found) > 1 and all(one.blocking and not one.passed for one in found)
     }
     for step in {structure.requests for structure in built.values()}:
+        rises = {name: rise_in(*([one.passed for one in tries[name, role]] for role in OLD_AND_NEW)) for name in step}
         old, new = ([one.passed for name in step for one in tries[name, role]] for role in OLD_AND_NEW)
-        requests = [name for name in step if not all(one.passed for one in tries[name, Role.CANDIDATE])]
-        if len(requests) > 1 and share_failed(new) - share_failed(old) > MAX_SLIPS:
+        if sum(rise > 0 for rise in rises.values()) > 1 and rise_in(old, new) > MAX_SLIPS:
             blocked |= step
     return [
         check.model_copy(update={"blocking": check.case_id in blocked}) if check.check == STRUCTURE else check
         for check in checks
     ]
+
+
+def rise_in(old: list[bool], new: list[bool]) -> float:
+    return share_failed(new) - share_failed(old)
 
 
 def share_failed(passed: list[bool]) -> float:
