@@ -126,13 +126,25 @@ def test_a_token_limit_under_a_new_name_is_described_as_one() -> None:
     renamed = fix(set={"reasoning_effort": "none"}, remove=["max_tokens"])
     assert describe(renamed) == "set reasoning_effort=none, rename max_tokens to max_completion_tokens"
     raised = fix(set={"max_completion_tokens": 900}, remove=["max_tokens", "temperature"])
-    assert describe(raised) == "set max_completion_tokens=900, remove max_tokens, remove temperature"
+    assert describe(raised) == (
+        "set max_completion_tokens=900 in requests that have a limit, remove max_tokens, remove temperature"
+    )
 
 
 def test_setting_a_token_limit_replaces_the_logged_one() -> None:
     logged = logged_case(max_tokens=300, max_tokens_field="max_tokens")
     fixed = apply_fix(logged, fix(set={"max_completion_tokens": 900}))
     assert (fixed.max_tokens_field, fixed.max_tokens) == ("max_completion_tokens", 900)
+
+
+@pytest.mark.parametrize("removed", [[], ["max_tokens"]])
+def test_a_request_without_a_token_limit_never_gets_one(removed: list[str]) -> None:
+    """The app lets this answer run as long as it likes. A new limit would cut off what works today."""
+    logged = logged_case(max_tokens=None)
+    fixed = apply_fix(logged, fix(set={"max_completion_tokens": 900, "seed": 1}, remove=removed))
+    assert (fixed.max_tokens, fixed.settings["seed"]) == (None, 1)
+    with pytest.raises(ConfigError, match="changes nothing"):
+        apply_fix_to_suite([logged], fix(set={"max_tokens": 900}))
 
 
 @pytest.mark.parametrize(
@@ -315,7 +327,7 @@ def test_unknown_rejections_get_no_suggestion() -> None:
         ("claude-haiku-5-5", {"label": 5, "summary": 300}, {"max_tokens": 1024}),
         ("claude-haiku-5-5", {"label": 2000}, {"max_tokens": 4000}),
         ("claude-haiku-5-5", {"label": 5, "summary": 8000}, {"max_tokens": 8000}),  # no other request loses room
-        ("claude-haiku-5-5", {"label": None}, {"max_tokens": 2048}),  # it was cut off at shiftlock's own limit
+        ("claude-haiku-5-5", {"label": 5, "letter": None}, {"max_tokens": 1024}),
         ("gpt-6-luna", {"label": 5}, {"max_completion_tokens": 1024}),
         ("gpt-4.1", {"label": 5}, {"max_tokens": 1024}),
     ],
@@ -330,6 +342,17 @@ def test_a_limit_that_cut_answers_off_is_raised(
     [line] = suggestion.lines
     assert line.startswith("fix to try: add `fix: {set: ")
     assert "your token limit cut off 1 answer(s) of the new model" in line
+
+
+def test_no_limit_is_raised_for_requests_that_have_none() -> None:
+    assert suggest_fix("claude-haiku-5-5", [], [logged_case(id="a", max_tokens=None)], cut_off={"a"}) is None
+
+
+def test_the_new_limit_has_the_name_of_the_one_that_was_too_low() -> None:
+    label = logged_case(id="label", max_tokens=5, max_tokens_field="max_tokens")
+    cases = [logged_case(id="letter", max_tokens=None), label]
+    suggestion = suggest_fix("gpt-4.1", [], cases, cut_off={"letter", "label"})
+    assert suggestion is not None and suggestion.fix == fix(set={"max_tokens": 1024})
 
 
 def test_a_higher_limit_joins_the_other_changes() -> None:

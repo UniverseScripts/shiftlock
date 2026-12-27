@@ -139,7 +139,7 @@ def run_against_strict_model(workspace: Path, monkeypatch: pytest.MonkeyPatch, s
     prepare(workspace, monkeypatch)
     monkeypatch.setattr(compare, "create_provider", lambda name: openai_with_fake_api(reject))
     lines = [
-        {"custom_id": str(number), "body": {"messages": [{"role": "user", "content": "hi"}], **settings}}
+        {"custom_id": str(number), "body": {"messages": [{"role": "user", "content": f"hi {number}"}], **settings}}
         for number in range(2)
     ]
     Path("log.jsonl").write_text("\n".join(json.dumps(line) for line in lines), encoding="utf-8")
@@ -189,7 +189,10 @@ def run_with_fix(workspace: Path, monkeypatch: pytest.MonkeyPatch, fix: str, can
     prepare(workspace, monkeypatch)
     monkeypatch.setattr(compare, "create_provider", lambda name: openai_with_fake_api(reject))
     lines = [
-        {"custom_id": str(number), "body": {"messages": [{"role": "user", "content": "hi"}], "tools": [LOOKUP_TOOL]}}
+        {
+            "custom_id": str(number),
+            "body": {"messages": [{"role": "user", "content": f"hi {number}"}], "tools": [LOOKUP_TOOL]},
+        }
         for number in range(2)
     ]
     Path("log.jsonl").write_text("\n".join(json.dumps(line) for line in lines), encoding="utf-8")
@@ -246,7 +249,7 @@ def run_with_limits(workspace: Path, monkeypatch: pytest.MonkeyPatch, needed: in
     prepare(workspace, monkeypatch)
     monkeypatch.setattr(compare, "create_provider", lambda name: FakeProvider(answer))
     lines = [
-        {"custom_id": str(number), "body": {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 5}}
+        {"custom_id": str(number), "body": {"messages": [{"role": "user", "content": f"hi {number}"}], "max_tokens": 5}}
         for number in range(2)
     ]
     Path("log.jsonl").write_text("\n".join(json.dumps(line) for line in lines), encoding="utf-8")

@@ -193,3 +193,58 @@ def test_answers_that_belong_to_no_request_are_counted(workspace: Path) -> None:
     write_log([{"custom_id": name, "response": {"body": {"choices": []}}} for name in "ab"], "results.jsonl")
     output = invoke("import", "log.jsonl", "--answers", "results.jsonl").output
     assert "1 of 2 answers in results.jsonl belong to no request" in output
+
+
+def test_a_copy_of_a_request_counts_once(workspace: Path) -> None:
+    """Three requests that stand in the log eight times each prove no more than three."""
+    write_log([line(f"{number}-{copy}", f"Order {number}?") for copy in range(8) for number in range(3)])
+    output = invoke("import", "log.jsonl").output
+    assert "Imported 3 case(s)" in output and "21 copies" in output
+    assert [case.id for case in load_suite(SUITES / "default.jsonl")] == ["0-0", "1-0", "2-0"]
+
+
+def test_what_differs_is_no_copy(workspace: Path) -> None:
+    same = "Where is A-1?"
+    write_log(
+        [
+            line("first", same, model="gpt-4o"),
+            line("copy", same, model="gpt-4o"),
+            line("other model", same, model="gpt-4o-mini"),
+            line("other setting", same, model="gpt-4o", temperature=0.5),
+            line("other text", "Where is B-2?", model="gpt-4o"),
+        ]
+    )
+    output = invoke("import", "log.jsonl").output
+    kept = [case.id for case in load_suite(SUITES / "default.jsonl")]
+    assert kept == ["first", "other model", "other setting", "other text"]
+    assert "1 copy" in output
+    assert "gpt-4o (4), gpt-4o-mini (1)" in output, "the file is described as it is"
+
+
+def test_of_copies_the_one_with_an_answer_stays(workspace: Path) -> None:
+    """The app asked again because its first call had failed. Once the old model is gone, that answer is all we have."""
+    message = {"message": {"role": "assistant", "content": "Tomorrow."}, "finish_reason": "stop"}
+    reply = {"model": "gpt-4o-2024-08-06", "choices": [message]}
+    answered = [line(name, model="gpt-4o", response=reply) for name in ("again", "and again")]
+    write_log([line("failed", model="gpt-4o"), *answered])
+    invoke("import", "log.jsonl")
+    [kept] = load_suite(SUITES / "default.jsonl")
+    assert (kept.id, kept.logged and kept.logged.text) == ("again", "Tomorrow.")
+
+
+def test_an_import_without_copies_does_not_mention_them(workspace: Path) -> None:
+    write_log([line("a", "Order 1?"), line("b", "Order 2?")])
+    assert "cop" not in invoke("import", "log.jsonl").output
+
+
+def test_copies_with_another_expected_call_stay(workspace: Path) -> None:
+    question = {"role": "user", "content": "Where is my order?"}
+    calls = [
+        {
+            "role": "assistant",
+            "tool_calls": [{"id": "1", "type": "function", "function": {"name": "f", "arguments": one}}],
+        }
+        for one in ('{"id": 1}', '{"id": 2}', '{"id": 1}')
+    ]
+    write_log([{"messages": [question, call], "tools": [LOOKUP_TOOL]} for call in calls])
+    assert "Imported 2 case(s)" in invoke("import", "log.jsonl").output

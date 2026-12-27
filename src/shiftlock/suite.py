@@ -4,12 +4,27 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from shiftlock.answers import fingerprint, logged_answer
 from shiftlock.domain import TestCase
 from shiftlock.errors import ConfigError
 from shiftlock.providers import unsent_settings
 from shiftlock.security import WORKSPACE, write_private_file
 
 SUITES = WORKSPACE / "suites"
+
+
+def without_copies(cases: list[TestCase]) -> list[TestCase]:
+    """Each request once, with the model's answer if the log has it for one of the copies.
+
+    The same request that went to another model, or that expects another call, is no copy.
+    """
+    kept: dict[tuple[str, str], TestCase] = {}
+    for case in cases:
+        expected = [(call.name, call.arguments) for call in case.expected_tool_calls or []]
+        request = fingerprint(case), repr((case.logged_models[:1], expected))
+        if request not in kept or (logged_answer(case) and not logged_answer(kept[request])):
+            kept[request] = case
+    return list(kept.values())
 
 
 def save_suite(cases: list[TestCase], name: str) -> Path:

@@ -146,10 +146,12 @@ If your log also has the old model's answers, import them too. shiftlock needs t
   as a JSON text, or only the model's words;
 - or name the result file of a finished batch: `shiftlock import requests.jsonl --answers results.jsonl`.
 
-The import tells you what it leaves out: every line and every answer that it can't read, and the requests that look like
-they contain emails or phone numbers, if you don't want to keep those. It also names the models in the log. A run
-compares one old model with one new one. If your log says that a request went to another model, the verdict says so, and
-that answer doesn't count as the old model's.
+The import tells you what it leaves out: every line and every answer that it can't read, copies of a request, and the
+requests that look like they contain emails or phone numbers, if you don't want to keep those. A request that stands in
+the log eight times counts once, because asking the same again proves nothing more.
+
+It also names the models in the log. A run compares one old model with one new one. If your log says that a request went
+to another model, the verdict says so, and that answer doesn't count as the old model's.
 
 Claude gets the same requests in its own notation: messages, pictures, PDF files, JSON schemas, tools and how the model
 may call them, `stop` and `top_p`. What Claude has no equivalent for is named:
@@ -229,16 +231,19 @@ It calls no model and sends nothing. The values that it prints come from your da
 | `tool_call_match` | The case has an expected tool call | Blocking |
 | `same_tools_as_baseline` | The request offered tools, with no expected call | Advisory |
 | `same_values_as_baseline` | The answer is JSON or a tool call | Advisory |
-| `same_label_as_baseline` | The old model answered with at most 3 words, such as "Positive" | Advisory |
+| `same_label_as_baseline` | The old model answered with a label, such as "Positive" | Advisory |
+| `code_fence_as_baseline` | The old model always put its JSON into a code fence, which your code may look for | Advisory |
 | `contains`, `not_contains`, `regex`, `max_latency_ms`, `max_cost_usd` | You add them in `shiftlock.yaml` | Advisory unless `blocking: true` |
 
 **Every value counts.** The three `same_…` checks compare each new answer with all answers that the old model gave to the
 same request, and find every value that is new. "Positive" and "positive" are two values, because code that compares the
 word breaks. The report shows the old and the new one. Which of them is right, shiftlock can't say.
 
-**Longer texts are not compared,** also inside JSON. Whether a reply still sounds right is your call, so shiftlock doesn't
-guess. The verdict says how many answers this concerns, and the report shows the old and the new text side by side. If
-something must or must not be in them, add a rule:
+**Longer texts are not compared,** also inside JSON or beside a tool call. Whether a reply still sounds right is your
+call, so shiftlock doesn't guess. The verdict says how many answers this concerns, and the report shows the old and the
+new text side by side. A text is longer if it has more than 3 words, unless the old model gave the same one to several
+requests: "Billing and payment problems" is then a label like any other. If something must or must not be in the texts,
+add a rule:
 
 ```yaml
 checks:
@@ -268,7 +273,7 @@ the change. shiftlock doesn't edit your code.
 - A fix can change request settings, but not the model, messages, tools, tool choice or response
   format.
 - Removing `max_tokens` sends the same number as `max_completion_tokens`, because shiftlock always
-  sends a limit.
+  sends a limit. A new limit under `set` replaces the one in your requests. A request without a limit stays without one.
 - `run` suggests the whole change by itself if it knows the refusal, and says so when no setting helps. The
   example above is what `gpt-6-luna` needs for typical `gpt-4o` requests.
 - If your token limit cuts off answers of the new model but not of the old one, `run` suggests a higher limit.

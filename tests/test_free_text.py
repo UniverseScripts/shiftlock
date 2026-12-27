@@ -186,7 +186,8 @@ def cut(text: str) -> Completion:
 )
 def test_an_app_that_lives_with_cut_off_answers(run: Run, old: str, new: str, expected: int, reason: str) -> None:
     """With `max_tokens: 1` every answer is cut off, and "Yes" is still all that the app needs."""
-    result = run([text("a", max_tokens=1), text("b", max_tokens=1)], cut(old), cut(new))
+    before = {"a": cut(old), "b": cut(old.replace("Ana", "Bob"))}
+    result = run([text("a", max_tokens=1), text("b", max_tokens=1)], before, cut(new))
     assert result.exit_code == expected, result.output
     assert reason in result.output and "cut off (" not in result.output
     assert ("fix to try" in result.output) is (not new), "a higher limit may give the new model room to answer"
@@ -304,3 +305,52 @@ def test_a_tool_call_without_a_text_is_an_answer(run: Run) -> None:
     result = run([text("a", tools=[LOOKUP_TOOL]), text("b", tools=[LOOKUP_TOOL])], LETTER, call)
     assert result.exit_code == ExitCode.CONDITIONAL, result.output  # another way to answer, but not a missing answer
     assert "not compared" not in result.output
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "unread"),
+    [(None, LETTER, True), (LETTER, None, True), (LETTER, "LOL no.", True), (LETTER, f" {LETTER}\n", False)],
+)
+def test_the_text_beside_a_tool_call_is_not_passed_over(
+    run: Run, old: str | None, new: str | None, unread: bool
+) -> None:
+    """The app may show it to its user, so nobody may read "go" and never hear of it."""
+    call = tool_call("lookup_order", order_id="A-1")
+    cases = [text("a", tools=[LOOKUP_TOOL]), text("b", tools=[LOOKUP_TOOL])]
+    result = run(cases, completion(old, tool_calls=[call]), completion(new, tool_calls=[call]))
+    assert result.exit_code == ExitCode.GO, result.output
+    assert ("not compared: the wording of 2 of 2 answer(s)" in result.output) is unread
+    assert (LETTER in report()) is unread
+    rule = 'checks: [{kind: regex, value: ".*"}]\n'
+    assert "not compared" not in run(cases, "", completion(new, tool_calls=[call]), rule).output, "your rule reads it"
+
+
+def test_a_code_fence_that_is_gone_is_no_go(run: Run) -> None:
+    bare = '{"intent": "refund"}'
+    result = run([text("a"), text("b")], f"```json\n{bare}\n```", bare)
+    assert result.exit_code == ExitCode.CONDITIONAL, result.output
+    assert "2 advisory check(s) regressed: a: code_fence_as_baseline, b: code_fence_as_baseline" in result.output
+    assert "code fence" in report()
+
+
+BILLING, REFUNDS = "Billing and payment problems", "Refunds and returned goods"
+
+
+@pytest.mark.parametrize("shape", ["{}", '{{"topic": "{}"}}'])
+def test_a_long_label_is_compared_like_a_short_one(run: Run, shape: str) -> None:
+    """Both requests got it from the old model, so it is no free text. Code may look it up in a list."""
+    old, new = shape.format(BILLING), shape.format(REFUNDS)
+    result = run([text("a"), text("b")], old, new)
+    assert result.exit_code == ExitCode.CONDITIONAL, result.output
+    assert "2 of 2 request(s) got another value, label or tool call: a, b." in result.output
+    assert "not compared" not in result.output
+    assert run([text("a"), text("b")], old, old).exit_code == ExitCode.GO
+    once = run([text("c"), text("d")], {"c": old, "d": shape.format("Delivery to another address")}, new)
+    assert "not compared: the wording of 2 of 2 answer(s)" in once.output
+
+
+def test_a_sentence_that_comes_again_is_no_label(run: Run) -> None:
+    result = run([text("a"), text("b"), request("c")], {"a": LETTER, "b": LETTER, "c": '{"intent": "other"}'},
+                 {"a": "Hello Ana, the money is on its way.", "b": LETTER, "c": '{"intent": "other"}'})  # fmt: skip
+    assert result.exit_code == ExitCode.GO, result.output
+    assert "not compared: the wording of 2 of 3 answer(s)" in result.output
