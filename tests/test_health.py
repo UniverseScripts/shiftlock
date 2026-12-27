@@ -351,6 +351,150 @@ def test_other_ways_to_save_records(wrap: Callable[[Records], object]) -> None:
     assert result.exit_code == ExitCode.NO_GO and "40 records before" in result.output, result.output
 
 
+def stories(number: int) -> Records:
+    return [{"title": f"Story {number}-{place}", "why": f"Because of {number * place}"} for place in range(6)]
+
+
+@pytest.mark.parametrize("nothing", [{"highlights": []}, {"highlights": None}, {}])
+def test_a_list_that_goes_empty_is_found(nothing: dict[str, Any]) -> None:
+    result = check(saved(lambda number: {"visits": number, "highlights": stories(number)}, lambda number: nothing))
+    assert result.exit_code == ExitCode.NO_GO, result.output
+    assert "highlights: empty in 0% -> 100%" in result.output
+    assert "Fewer than" not in result.output  # the list is named already
+
+
+def test_an_object_with_changing_names_that_goes_empty_is_found() -> None:
+    def rated(number: int) -> dict[str, Any]:
+        return {"ratings": {f"T{number}": {"rating": "buy"}, f"U{number}": {"rating": "sell"}}}
+
+    result = check(saved(rated, lambda number: {"ratings": {}}))
+    assert result.exit_code == ExitCode.NO_GO, result.output
+    assert "ratings: empty in 0% -> 100%" in result.output
+
+
+def test_what_goes_empty_with_its_object_is_not_listed_again() -> None:
+    def answered(number: int) -> dict[str, Any]:
+        return {"ai": {"summary": f"Summary {number}", "more": {"why": f"Because {number}"}, "ideas": stories(number)}}
+
+    result = check(saved(answered, lambda number: {"ai": None}))
+    assert result.exit_code == ExitCode.NO_GO and "ai: empty in 0% -> 100%" in result.output, result.output
+    assert "ai." not in result.output
+
+
+def test_a_field_that_goes_empty_more_often_than_its_object_is_listed() -> None:
+    def broken(number: int) -> dict[str, Any]:
+        return {"ai": {"summary": "", "score": number} if number % 2 else None}
+
+    result = check(saved(lambda number: {"ai": {"summary": f"Summary {number}", "score": number}}, broken))
+    assert "ai: empty in 0% -> 50%" in result.output and "ai.summary: empty in 0% -> 100%" in result.output
+    assert "ai.score" not in result.output
+
+
+def test_a_new_object_is_named_once() -> None:
+    result = check(saved(good, lambda number: good(number) | {"meta": {"version": 3, "source": "feed"}}))
+    assert result.exit_code == ExitCode.GO, result.output
+    assert "New since then, usually a change to your app: meta\n" in result.output
+
+
+def test_texts_that_become_records_did_not_go_empty() -> None:
+    def tagged(number: int) -> dict[str, Any]:
+        return {"tags": [{"name": f"a{number}"}, {"name": f"b{number}"}]}
+
+    result = check(saved(lambda number: {"tags": [f"a{number}", f"b{number}"]}, tagged))
+    assert result.exit_code == ExitCode.GO, result.output
+
+
+def test_a_list_is_something_to_compare() -> None:
+    records = [{"date": record["created_at"][:10], "runs": [{"at": "2026-12-01"}]} for record in saved(good, good)]
+    result = check(records)
+    assert result.exit_code == ExitCode.GO and "Nothing went empty" in result.output, result.output
+    records = [{"date": record["created_at"][:10], "seen": {"at": "2026-12-01"}} for record in saved(good, good)]
+    result = check(records)
+    assert result.exit_code == ExitCode.INCONCLUSIVE and "Nothing to compare" in result.output, result.output
+
+
+@pytest.mark.parametrize("field", ["items.summary", "summary", "items", "day.items", "day"])
+def test_a_field_can_be_named_with_its_list(field: str) -> None:
+    def day(summary: str) -> dict[str, Any]:
+        return {"day": {"items": [{"summary": summary, "url": f"u{place}"} for place in range(3)]}}
+
+    records = saved(lambda number: day(f"Summary {number}"), lambda number: day(""))
+    result = check(records, "--since", str(CHANGE), "--field", field)
+    assert result.exit_code == ExitCode.NO_GO, result.output
+    assert "day.items.summary: empty in 0% -> 100%" in result.output
+
+
+@pytest.mark.parametrize(
+    "original",
+    [
+        lambda number: {"original": f"Manchete {number}"},
+        lambda number: {"original": {"title": f"Manchete {number}", "language": "pt"}},
+    ],
+)
+def test_a_field_that_is_never_filled_any_more_is_mentioned(original: Callable[[int], dict[str, Any]]) -> None:
+    """One story in ten used to be translated. The step that did it is dead, but nine in ten never needed it."""
+
+    def stories_of(records: Records, translated: Callable[[int], bool]) -> Records:
+        return [
+            record
+            | (original(place) if place == 0 and translated(day) else {})
+            | {"title": f"Story {day}-{place}", "never_used": None}
+            for day, record in enumerate(records)
+            for place in range(10)
+        ]
+
+    days = saved(good, good)
+    result = check(stories_of(days, lambda day: day < 40))
+    assert result.exit_code == ExitCode.GO, result.output
+    assert "Also changed: original (empty in 90% -> 100%)" in result.output
+    assert "original." not in result.output and "never_used" not in result.output
+    for translated in (lambda day: day >= 40, lambda day: True, lambda day: day in (3, 5)):
+        assert "Also changed" not in check(stories_of(days, translated)).output
+
+
+def test_a_field_that_is_empty_a_little_more_often_is_not_mentioned() -> None:
+    def tagged(share: int) -> Callable[[int], dict[str, Any]]:
+        return lambda number: good(number) | {"tag": f"tag {number}" if number % 10 < share else ""}
+
+    records = [record for record in saved(tagged(6), tagged(4)) for _ in range(20)]
+    result = check(records)
+    assert result.exit_code == ExitCode.GO and "tag" not in result.output, result.output
+
+
+def test_what_an_object_holds_is_not_listed_again_among_the_doubts() -> None:
+    def answered(number: int) -> dict[str, Any]:
+        return {"ai": {"summary": f"Summary {number}"} if number % 2 else None}
+
+    result = check(saved(answered, lambda number: {"ai": None}, days=14))
+    assert result.exit_code == ExitCode.INCONCLUSIVE, result.output
+    assert "Too few records to be sure: ai (empty in 50% -> 100%)\n" in result.output
+
+
+def test_a_name_that_begins_like_an_object_is_another_field() -> None:
+    def answered(number: int) -> dict[str, Any]:
+        return {"ai": {"summary": f"Summary {number}"}, "ai_note": f"Note {number}"}
+
+    result = check(saved(answered, lambda number: {"ai": None, "ai_note": ""}))
+    assert "ai: empty in 0% -> 100%" in result.output and "ai_note: empty in 0% -> 100%" in result.output
+
+
+def test_another_list_with_few_records_is_still_mentioned() -> None:
+    def ideas(number: int) -> dict[str, Any]:
+        return {"ideas": stories(number)} | ({"ideas_old": stories(number)} if number == 3 else {})
+
+    records = saved(ideas, lambda number: {"ideas": []})
+    records[0]["ideas_old"] = stories(1)
+    result = check(records)
+    assert "ideas: empty in 0% -> 100%" in result.output, result.output
+    assert "Fewer than 14 records on one side: ideas_old (6 before, 0 after)" in result.output
+
+    for folder, change in (("a", saved(ideas, lambda number: {"ideas": []})), ("b", saved(ideas, good)[:41])):
+        write(f"both/{folder}/all.json", change)
+    result = health("both", "--since", str(CHANGE))
+    assert "ideas: empty in 0% -> 100%" in result.output, result.output
+    assert "b/all.json ideas (240 before, 0 after)" in result.output
+
+
 def test_nested_answers_are_looked_into() -> None:
     def nested(sentiment: str) -> dict[str, Any]:
         return {"ai": {"sentiment": sentiment, "usage": {"tokens": 12}}}
@@ -534,6 +678,11 @@ def test_a_shutdown_that_is_still_to_come_does_not_count(monkeypatch: pytest.Mon
     monkeypatch.setattr("shiftlock.health.find_retirement", lambda name: planned)
     result = check(saved(good, good), "--model", "gpt-4o")
     assert "no past shutdown date is known for gpt-4o" in str(result.exception)
+
+
+def test_half_a_name_is_no_name() -> None:
+    result = check(saved(good, good), "--since", str(CHANGE), "--field", "summ")
+    assert "no field summ in data.json" in str(result.exception)
 
 
 def test_an_inner_field_can_be_named_by_its_last_part() -> None:

@@ -14,7 +14,7 @@ from typing import Any
 from shiftlock.config import CONFIG_FILE, load_config
 from shiftlock.errors import ConfigError
 from shiftlock.retirements import find_retirement
-from shiftlock.saved_data import ANY_DAY, MAX_DATE, YEAR_LAST, Table, is_blank, is_empty
+from shiftlock.saved_data import ANY_DAY, MAX_DATE, YEAR_LAST, Held, Table, is_blank, is_empty
 from shiftlock.scan import PROVIDERS, scan_path
 
 WINDOW = dt.timedelta(days=60)
@@ -119,12 +119,16 @@ def days_of_change(model: str | None, folder: Path) -> dict[dt.date, list[str]]:
 
 def field_names(table: Table) -> list[str]:
     """As the user sees them: with the name of the list that holds the records."""
-    names = dict.fromkeys(name for _, fields in table.rows for name in fields)
-    return [f"{table.name}.{name}" if table.name else name for name in names]
+    return [full_name(table, name) for name in dict.fromkeys(name for _, fields in table.rows for name in fields)]
+
+
+def full_name(table: Table, name: str) -> str:
+    return f"{table.name}.{name}" if table.name else name
 
 
 def is_wanted(name: str, wanted: Collection[str]) -> bool:
-    return not wanted or any(name == item or name.endswith(f".{item}") for item in wanted)
+    """A field can be named by its last part, or with the list or the object that holds it."""
+    return not wanted or any(f".{item}." in f".{name}." for item in wanted)
 
 
 def compare_records(table: Table, since: dt.date, wanted: Collection[str] = ()) -> Comparison:
@@ -135,7 +139,7 @@ def compare_records(table: Table, since: dt.date, wanted: Collection[str] = ()) 
     if not result.enough:
         return result
     for name in dict.fromkeys(name for record in before + after for name in record):
-        if is_wanted(name, wanted):
+        if is_wanted(full_name(table, name), wanted):
             old, new = ([record.get(name) for record in records] for records in (before, after))
             compare_field(result, name, old, new, chosen=bool(wanted))
     return result
@@ -156,14 +160,18 @@ def compare_field(result: Comparison, name: str, old: list[Any], new: list[Any],
     only_dates = bool(filled) and all(map(is_date, filled))
     if only_dates and chosen:
         result.dates.append(name)
-    elif filled and not only_dates:
+    elif not only_dates and any(value is not Held.OBJECT for value in filled):
         result.fields += 1
 
     empty = emptied(name, old, new)
-    if empty.sure and abs(empty.after - empty.before) >= MIN_SHIFT:
+    # What an object holds goes empty with it, and is new with it. That is one change, not several.
+    changes = (*result.alarms, *result.shifts, *result.unsure)
+    holders = [change for change in changes if name.startswith(f"{change.field}.")]
+    explained = any(empty.after <= change.after for change in holders)
+    if empty.sure and abs(empty.after - empty.before) >= MIN_SHIFT and not explained:
         if empty.rises:
             result.alarms.append(empty)
-        else:
+        elif not any(name.startswith(f"{other}.") for other in result.new_fields):
             result.new_fields.append(name)
         return
     # Values that only get rarer are no news: the app grew.
@@ -179,9 +187,12 @@ def compare_field(result: Comparison, name: str, old: list[Any], new: list[Any],
     elif takeover:
         result.alarms.append(takeover)
     else:
-        result.shifts += signs[:1]
+        # Where only a few records need the step, less than 30 points are left to lose.
+        never = empty.sure and empty.before < empty.after == 1 and not explained
+        result.shifts += signs[:1] or ([empty] if never else [])
         hints = [change for change in (*rising, *others) if change and change.after >= TAKES_OVER]
-        result.unsure += [change for change in (*([empty] if empty.rises else []), *hints) if not change.sure][:1]
+        doubts = [*([empty] if empty.rises and not explained else []), *hints]
+        result.unsure += [change for change in doubts if not change.sure][:1]
 
 
 def is_new_model(change: Change) -> bool:
@@ -218,7 +229,11 @@ def emptied(name: str, old: list[Any], new: list[Any]) -> Change:
 def value_changes(name: str, old: list[Any], new: list[Any], is_date: Test) -> list[Change]:
     """How often each frequent value occurs, the most frequent one after that day first."""
     was, now = (
-        Counter(json.dumps(value, ensure_ascii=False) for value in values if not is_empty(value) and not is_date(value))
+        Counter(
+            json.dumps(value, ensure_ascii=False)
+            for value in values
+            if not is_empty(value) and not isinstance(value, Held) and not is_date(value)
+        )
         for values in (old, new)
     )
     changes = []
