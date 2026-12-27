@@ -149,7 +149,9 @@ def health(
     model: Annotated[str | None, typer.Option(help="The old model. The day of its shutdown counts.")] = None,
     fields: Annotated[
         list[str] | None,
-        typer.Option("--field", help="Compare only this field that your model writes. Can be repeated."),
+        typer.Option(
+            "--field", help="Compare only this field, list or object that your model writes. Can be repeated."
+        ),
     ] = None,
     date_field: Annotated[str | None, typer.Option(help="The field with the day on which a record was saved.")] = None,
 ) -> None:

@@ -206,11 +206,12 @@ If your model doesn't write that field, name the ones it writes with --field, or
   old model (`--model gpt-5-mini`) or the day of any other change (`--since 2026-12-11`). For a model on another host, such
   as Azure, name the day: these hosts set their own dates.
 - **The fields:** if the folder has a [map](#see-what-depends-on-a-model), only the fields on it are compared. You can also
-  name them, such as `--field category --field summary`. Otherwise every field is compared, and one that has nothing to
-  do with your model can cause a false alarm. In a field that holds dates, only missing ones are noticed.
-- **An alarm** (exit code 1) means that a field went empty, one value took over, or nearly all labels or texts are new or
-  repeat. Words such as "unknown", "none" and "failed" count as empty. Smaller changes, from 30 points on, are shown
-  without an alarm (0).
+  name them, such as `--field category --field summary`. The name of a list or an object stands for every field in it.
+  If you name nothing, every field is compared, and one that has nothing to do with your model can cause a false alarm. In
+  a field that holds dates, only missing ones are noticed.
+- **An alarm** (exit code 1) means that a field, a list or an object went empty, one value took over, or nearly all
+  labels or texts are new or repeat. Words such as "unknown", "none" and "failed" count as empty. Smaller changes, from
+  30 points on, are shown without an alarm (0), and so are fields that only some records had and none has any more.
 - **No answer** (exit code 3) means that nobody can tell: too few records, or too many that had to be left out.
 - **What it can't tell you:** whether the texts are still good, and whether the model or a new version of your app
   caused the change.

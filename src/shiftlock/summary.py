@@ -7,7 +7,7 @@ from shiftlock.ai_map import CheckedMap, OnError, Step
 from shiftlock.compare import Plan
 from shiftlock.config import MAP_FILE
 from shiftlock.estimate import UNKNOWN_COST
-from shiftlock.health import MIN_RECORDS, WINDOW, Change, Comparison, Kind
+from shiftlock.health import MIN_RECORDS, WINDOW, Change, Comparison, Kind, full_name
 from shiftlock.report import TITLE_AS_SENT, old_answers, render, title_with_fix
 from shiftlock.retirements import load_retirements
 from shiftlock.scan import Found, Scan, Status
@@ -206,7 +206,15 @@ def health_summary(comparisons: list[Comparison], models: list[str], left_out: l
             lines += ["", *what_changed(item)]
     if quiet:
         lines.append(f"\nNothing went empty or took over in {tables(quiet)}")
-    if compared and (few := [item for item in comparisons if not item.enough and item.before + item.after]):
+    alarms = [(item.table.files, full_name(item.table, change.field)) for item in compared for change in item.alarms]
+    few = [
+        item
+        for item in comparisons
+        if not item.enough and item.before + item.after
+        # An alarm can say already that this list went empty, or the object that holds it.
+        if not any(files == item.table.files and f"{item.table.name}.".startswith(f"{name}.") for files, name in alarms)
+    ]
+    if compared and few:
         lines.append(f"\nFewer than {MIN_RECORDS} records on one side: {tables(few)}")
     if not compared:
         best = max(comparisons, key=lambda item: (min(item.before, item.after), item.before))

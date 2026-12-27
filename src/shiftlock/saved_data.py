@@ -9,6 +9,7 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from email.utils import parsedate_to_datetime
+from enum import Enum
 from itertools import islice
 from pathlib import Path
 from typing import Any, TextIO
@@ -42,12 +43,20 @@ WHEN = (
 Place = tuple[str, str]  # the file or files, and the list inside them
 
 
+class Held(Enum):
+    """Stands for something in a record that holds more. What it holds has names of its own."""
+
+    LIST = "a list of records"
+    OBJECT = "an object"
+
+
 @dataclass(eq=False)
 class Row:
     place: Place
     day: dt.date | None  # from the name of the file or the key that holds this record
     parent: "Row | None"
     fields: dict[str, Any] = field(default_factory=dict)
+    held: dict[str, Any] = field(default_factory=dict)  # the lists and objects that aren't empty
 
 
 @dataclass(frozen=True)
@@ -125,7 +134,7 @@ def read_tables(path: Path, date_field: str | None = None) -> tuple[list[Table],
 
     tables = []
     for (files, name), rows in raw.items():
-        dated = [(day, source, row.fields) for row in rows for day, source in [when(row)] if day]
+        dated = [(day, source, row.held | row.fields) for row in rows for day, source in [when(row)] if day]
         if dated:
             records = [(day, fields) for day, _, fields in dated]
             missing = 0 if name else damaged[files]
@@ -251,6 +260,9 @@ def collect(value: Any, place: Place, day: dt.date | None, parent: Row | None, r
         for name, item in flatten(value):
             if isinstance(item, list) and any(isinstance(entry, dict) for entry in item):
                 collect(item, (files, f"{table}.{name}" if table else name), day, row, raw)
+                row.held[name] = Held.LIST
+            elif item is Held.OBJECT:
+                row.held[name] = item
             else:
                 row.fields[name] = item
 
@@ -269,6 +281,7 @@ def holds_records(value: dict[str, Any]) -> bool:
 def flatten(record: dict[str, Any], prefix: str = "", depth: int = 1) -> Iterator[tuple[str, Any]]:
     for name, value in record.items():
         if isinstance(value, dict) and value and depth < MAX_DEPTH:
+            yield f"{prefix}{name}", Held.OBJECT
             yield from flatten(value, f"{prefix}{name}.", depth + 1)
         else:
             yield f"{prefix}{name}", value
