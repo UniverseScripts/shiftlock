@@ -51,9 +51,7 @@ class AnthropicMessages:
 
         texts = [block.text for block in response.content if block.type == "text"]
         tool_calls = [
-            ToolCall(name=block.name, arguments=dict(block.input), raw_arguments=json.dumps(block.input))
-            for block in response.content
-            if block.type == "tool_use"
+            ToolCall.read(block.name, json.dumps(block.input)) for block in response.content if block.type == "tool_use"
         ]
         outcomes = {
             "max_tokens": Outcome.TRUNCATED,

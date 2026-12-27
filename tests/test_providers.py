@@ -50,6 +50,21 @@ def test_translate_messages_moves_system_and_merges_tool_results() -> None:
     assert [block["type"] for block in messages[2]["content"]] == ["tool_result", "text"]
 
 
+def test_arguments_from_claude_that_nobody_could_compare_are_not_used() -> None:
+    nested: dict[str, Any] = {}
+    for _ in range(700):
+        nested = {"order": nested}
+    adapter = AnthropicMessages(SecretStr("test"))
+    response = SimpleNamespace(
+        content=[SimpleNamespace(type="tool_use", name="lookup_order", input=nested)],
+        usage=SimpleNamespace(input_tokens=50, output_tokens=7),
+        stop_reason="tool_use",
+    )
+    adapter._client = SimpleNamespace(messages=Recorder(response))  # type: ignore[assignment]
+    [call] = asyncio.run(adapter.complete(tool_case(), "claude-x", 256)).tool_calls
+    assert call.arguments is None and call.raw_arguments.startswith('{"order": {"order": ')
+
+
 def test_anthropic_request_and_response_mapping() -> None:
     adapter = AnthropicMessages(SecretStr("test"))
     response = SimpleNamespace(

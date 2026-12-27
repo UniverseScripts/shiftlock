@@ -301,15 +301,7 @@ def parse_call(call: dict[str, Any]) -> ToolCall:
     raw_arguments = call.get("arguments") or ""
     if not isinstance(raw_arguments, str):
         raw_arguments = json.dumps(raw_arguments)
-    return ToolCall(name=call["name"], arguments=parse_arguments(raw_arguments), raw_arguments=raw_arguments)
-
-
-def parse_arguments(raw_arguments: str) -> dict[str, Any] | None:
-    try:
-        arguments = read_json(raw_arguments or "{}")
-    except ValueError:
-        return None
-    return arguments if isinstance(arguments, dict) else None
+    return ToolCall.read(call["name"], raw_arguments)
 
 
 def contains_personal_data(logged: Any) -> bool:

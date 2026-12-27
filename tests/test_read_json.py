@@ -5,9 +5,8 @@ import json
 import pytest
 
 from shiftlock.checks import evaluate_all
-from shiftlock.domain import MOST_LEVELS, CaseResult, Completion, Role, TestCase, UnreadableError, read_json
-from shiftlock.importers.openai_jsonl import parse_arguments
-from tests.conftest import completion, tool_call
+from shiftlock.domain import MOST_LEVELS, CaseResult, Completion, Role, TestCase, ToolCall, UnreadableError, read_json
+from tests.conftest import completion
 
 LISTS, OBJECTS = ("[", "]"), ('{"a": ', "}")
 
@@ -60,6 +59,13 @@ def test_a_model_that_opens_and_closes_hundreds_of_brackets_does_not_end_the_run
 
 
 def test_arguments_that_are_nested_too_deeply_are_no_arguments() -> None:
-    assert parse_arguments(nested(MOST_LEVELS)) and parse_arguments("") == {}
-    assert parse_arguments(nested(700)) is None
-    assert tool_call("refund", order=1).arguments == {"order": 1}
+    for text, arguments in (
+        ('{"order": 1}', {"order": 1}),
+        ("", {}),
+        (nested(MOST_LEVELS), json.loads(nested(MOST_LEVELS))),
+        (nested(MOST_LEVELS + 1), None),
+        ("[1]", None),
+        ("{", None),
+    ):
+        call = ToolCall.read("refund", text)
+        assert (call.name, call.arguments, call.raw_arguments) == ("refund", arguments, text)

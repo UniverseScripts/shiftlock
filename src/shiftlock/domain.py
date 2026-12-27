@@ -1,7 +1,7 @@
 import json
 from collections.abc import Iterable
 from enum import StrEnum
-from typing import Any
+from typing import Any, Self
 
 from pydantic import BaseModel, model_validator
 
@@ -100,6 +100,16 @@ class ToolCall(Storable):
     name: str
     arguments: dict[str, Any] | None
     raw_arguments: str
+
+    @classmethod
+    def read(cls, name: str, raw_arguments: str) -> Self:
+        """`arguments` is None if they are no JSON object that can be used."""
+        try:
+            arguments = read_json(raw_arguments or "{}")
+        except ValueError:
+            arguments = None
+        found = arguments if isinstance(arguments, dict) else None
+        return cls(name=name, arguments=found, raw_arguments=raw_arguments)
 
 
 class Completion(Storable):
