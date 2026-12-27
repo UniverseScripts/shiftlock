@@ -156,7 +156,7 @@ def evaluate(
                 gone = "the old model put its JSON into a code fence (```), this one doesn't"
                 outcomes.append(("code_fence_as_baseline", False, False, gone))
         if changed_numbers := with_decimals(completion, whole_numbers):
-            named = ", ".join(f"{place}: {number}" for place, number in changed_numbers.items())
+            named = ", ".join(f"{place or 'the list'}: {number}" for place, number in changed_numbers.items())
             told = f"{named}, and the old model only wrote whole numbers there"
             outcomes.append(("whole_numbers_as_baseline", False, False, told))
     for check in checks:

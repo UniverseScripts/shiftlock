@@ -70,6 +70,7 @@ def with_decimals(answer: Completion, places: Collection[str]) -> dict[str, floa
 
 
 def numbers_of(answer: Completion) -> Iterator[tuple[str, int | float]]:
+    """Every number with its place."""
     content = content_of(answer)
     for place, value in values_by_place("", content[1] if content else None):
         if isinstance(value, int | float):

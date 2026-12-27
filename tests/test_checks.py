@@ -312,8 +312,16 @@ def test_a_whole_number_that_gets_decimals_is_named() -> None:
     assert told == {"a": "price: 48.0, and the old model only wrote whole numbers there"}
     items = whole_numbers([says(items=[{"count": 2}, {"count": 3}])], [says(items=[{"count": 2.0}, {"count": 3.0}])])
     assert items == {"a": "items.count: 2.0, and the old model only wrote whole numbers there"}
-    calls = [completion(tool_calls=[tool_call("refund", order=number)]) for number in (7, 7.0)]
-    assert list(whole_numbers(calls[:1], calls[1:])) == ["a"]
+    told = whole_numbers([completion("[1, 2]")], [completion("[1.0, 2.0]")])
+    assert told == {"a": "the list: 1.0, and the old model only wrote whole numbers there"}
+
+
+def test_each_tool_has_its_own_numbers() -> None:
+    def calls(**numbers: float) -> Completion:
+        return completion(tool_calls=[tool_call(name, amount=number) for name, number in numbers.items()])
+
+    told = whole_numbers([calls(refund=7, charge=2.5)], [calls(refund=7.0, charge=2.0)])
+    assert told == {"a": "refund.amount: 7.0, and the old model only wrote whole numbers there"}
 
 
 def test_decimals_are_no_news_where_the_old_model_wrote_them_too() -> None:
