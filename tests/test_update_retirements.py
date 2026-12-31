@@ -1,6 +1,7 @@
 import importlib.util
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -138,8 +139,12 @@ def test_a_model_that_leaves_the_page_is_still_gone() -> None:
     assert update.no_longer_listed(old, new) == [{"date": day, "source": "https://x.test", "models": ["a-1"]}]
 
 
-def test_the_installed_library_still_has_its_list() -> None:
-    assert len(update.DEPRECATED_MODELS) > 15 and "claude-opus-4-0" in update.DEPRECATED_MODELS
+def test_the_list_of_the_installed_library_can_be_read() -> None:
+    """How long it is changes: newer versions only name the models that still answer."""
+    rows: list[dict[str, Any]] = []
+    update.add_from_library(rows, update.DEPRECATED_MODELS)
+    assert {model for row in rows for model in row["models"]} == set(update.DEPRECATED_MODELS)
+    assert all(isinstance(row["date"], date) for row in rows)
 
 
 def test_merges_rows_with_the_same_date_and_replacement() -> None:

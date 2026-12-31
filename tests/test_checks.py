@@ -34,6 +34,14 @@ def test_schema_checks() -> None:
     }
 
 
+def test_json_of_an_answer_that_was_broken_off_does_not_count() -> None:
+    """It can look whole. The app still has to throw it away."""
+    broken_off = result(completion('{"intent": "refund"}', outcome=Outcome.REFUSED))
+    (name, is_blocking, passed, problem), *_ = evaluate(schema_case(), broken_off, [], [])
+    assert (name, is_blocking, passed) == ("json_valid", True, False)
+    assert problem == "the model refused, or its provider broke the answer off"
+
+
 def test_tool_calls_validated_against_tool_schema() -> None:
     case = tool_case()
     good = result(completion(tool_calls=[tool_call("lookup_order", order_id="A-100")]))
