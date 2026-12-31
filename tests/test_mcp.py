@@ -155,7 +155,8 @@ def test_protocol_errors(message: Any, code: int) -> None:
         {"id": 7, "method": "ping", "params": {"_meta": "x"}},
         {"id": 7, "method": "tools/call", "params": {"name": "echo", "arguments": [1]}},
         {"id": 7, "method": "initialize", "params": {"protocolVersion": ["x"]}},
-        pytest.param("[" * 100_000, id="nested too deeply"),
+        pytest.param("[" * 100_000, id="brackets that stay open"),
+        pytest.param("[" * 100_000 + "]" * 100_000, id="nested too deeply"),
     ],
 )
 def test_no_message_ends_the_server(message: Any) -> None:

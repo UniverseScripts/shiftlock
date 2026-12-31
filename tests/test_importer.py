@@ -256,7 +256,7 @@ def test_an_odd_line_costs_that_line_and_is_named(tmp_path: Path, odd: bytes) ->
 
 
 def test_the_import_says_why_a_line_is_not_read(tmp_path: Path) -> None:
-    (tmp_path / "log.jsonl").write_bytes(b"\n".join([GOOD_LINE, b"[" * 100_000, b"[NaN]"]))
+    (tmp_path / "log.jsonl").write_bytes(b"\n".join([GOOD_LINE, b"[" * 100_000 + b"]" * 100_000, b"[NaN]"]))
     result = import_openai_jsonl(tmp_path / "log.jsonl")
     assert result.issues == ["line 2: nested too deeply", "line 3: NaN is not JSON"]
 

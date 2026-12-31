@@ -292,10 +292,11 @@ def test_a_code_fence_that_begins_in_another_way_is_named() -> None:
     assert problems == [told.format("```json", "```"), told.format("```", "```json"), None, None]
 
 
+BRACKETS = "[" * 100_000 + "]" * 100_000
 STUCK = {
     "digits": '{"total": ' + "1" * 5000 + "}",
-    "brackets": "[" * 100_000,
-    "brackets in a code fence": "```json\n" + "[" * 100_000 + "\n```",
+    "brackets": BRACKETS,
+    "brackets in a code fence": f"```json\n{BRACKETS}\n```",
 }
 
 
@@ -307,6 +308,13 @@ def test_a_model_that_repeats_itself_fails_a_check_and_not_the_run(text: str, as
     checks = {name: (passed, detail) for name, _, passed, detail in found}
     problem = "nested too deeply" if "[" in text else "a number with too many digits"
     assert checks["json_valid"] == (False, f"not JSON that can be read: {problem}")
+
+
+def test_brackets_that_a_model_never_closes_fail_the_check_too() -> None:
+    """Python 3.14 reads them to the end, older versions give up before."""
+    found = evaluate(schema_case(), result(completion("[" * 100_000)), [], [])
+    [(passed, detail)] = [(passed, detail) for name, _, passed, detail in found if name == "json_valid"]
+    assert not passed and detail.startswith("not JSON")
 
 
 def test_null_is_an_answer_that_a_schema_can_allow() -> None:
