@@ -2,7 +2,7 @@
 # `rerouted` means that the provider answers requests for the old model with the replacement.
 openai:
   source: https://developers.openai.com/api/docs/deprecations
-  checked: 2026-12-26
+  checked: 2026-12-31
   shutdowns:
   - date: 2027-01-06
     replacement: gpt-realtime-2.1-mini
@@ -173,7 +173,7 @@ openai:
     models: [code-davinci-002, code-davinci-001, code-cushman-002, code-cushman-001]
 anthropic:
   source: https://platform.claude.com/docs/en/about-claude/model-deprecations
-  checked: 2026-12-26
+  checked: 2026-12-31
   shutdowns:
   - date: 2027-01-22
     replacement: claude-opus-5-6 or claude-opus-5-5
@@ -222,7 +222,7 @@ anthropic:
     models: [claude-mythos-preview]
 google:
   source: https://ai.google.dev/gemini-api/docs/deprecations
-  checked: 2026-12-26
+  checked: 2026-12-31
   shutdowns:
   - date: 2026-12-15
     replacement: gemini-4-carbon
@@ -231,9 +231,6 @@ google:
   - replacement: gemini-3.8-flash
     rerouted: true
     models: [gemini-3.7-flash]
-  - replacement: gemini-3.6-flash
-    rerouted: true
-    models: [gemini-3.5-flash]
   - date: 2027-05-07
     replacement: gemini-3.5-flash-lite
     models: [gemini-3.1-flash-lite]
@@ -342,6 +339,9 @@ google:
   - date: 2026-04-30
     replacement: gemini-robotics-er-2-preview
     models: [gemini-robotics-er-1.5-preview]
+  - replacement: gemini-3.6-flash
+    rerouted: true
+    models: [gemini-3.5-flash]
   - date: 2025-09-29
     source: https://ai.google.dev/gemini-api/docs/changelog
     models: [gemini-1.5-pro, gemini-1.5-flash-8b, gemini-1.5-flash]

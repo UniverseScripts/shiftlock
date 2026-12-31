@@ -15,7 +15,9 @@ tokens) with build attestations. Publishing a GitHub Release starts it.
 
 ## Each release
 
-1. On a branch, set the new version with `uv version <x.y.z>` and merge it to `main`.
+1. On a branch, then merge it to `main`:
+   - refresh the shutdown dates with `uv run python scripts/update_retirements.py` and read the diff;
+   - set the new version with `uv version <x.y.z>`.
 2. Create a GitHub Release with tag `v<x.y.z>` on `main`.
 3. The workflow then:
    - checks that the tag matches the version;
