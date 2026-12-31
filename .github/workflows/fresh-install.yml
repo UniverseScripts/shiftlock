@@ -1,0 +1,37 @@
+# What somebody gets who installs shiftlock today: the newest libraries, not the locked ones, and maybe a newer Python.
+# This is no required check: a new version of a library shouldn't hold up other work.
+name: Fresh install
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fresh-install-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.libraries }} libraries, Python ${{ matrix.python }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { python: "3.13", libraries: newest, resolution: highest }
+          - { python: "3.14", libraries: newest, resolution: highest }
+          - { python: "3.12", libraries: oldest, resolution: lowest-direct }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.21"
+      - run: uv sync --upgrade --resolution ${{ matrix.resolution }} --python ${{ matrix.python }}
+      - run: uv pip list
+      - run: uv run --no-sync pytest

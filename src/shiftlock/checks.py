@@ -170,10 +170,12 @@ def evaluate(
     if completion.outcome is Outcome.TRUNCATED:
         name = "json_valid" if wants_json(case) else "answered"
         return [(name, True, False, "the answer was cut off at the token limit")]
+    refused = "the model refused, or its provider broke the answer off" if completion.outcome is Outcome.REFUSED else ""
     old_contents = [content for answer in old_answers if (content := content_of(answer))]
     content = content_of(completion)
     if wants_json(case) and not completion.tool_calls:
         parsed, error = parse_json(completion.text)
+        error = refused or error
         outcomes.append(("json_valid", True, error is None, error or ""))
         content = content if error else ("json", parsed)
         has_values = error is None
@@ -185,10 +187,8 @@ def evaluate(
             has_values = matches is not False
     else:
         text = (completion.text or "").strip()
-        answered = completion.outcome is not Outcome.REFUSED and bool(text or completion.tool_calls)
-        refused = "the model refused, or its provider broke the answer off"
-        problem = refused if completion.outcome is Outcome.REFUSED else "the answer is empty"
-        outcomes.append(("answered", True, answered, "" if answered else problem))
+        answered = not refused and bool(text or completion.tool_calls)
+        outcomes.append(("answered", True, answered, "" if answered else refused or "the answer is empty"))
         has_values = answered and not completion.tool_calls
         if answered and not completion.tool_calls:
             if any(kind == "json" for kind, _ in old_contents):

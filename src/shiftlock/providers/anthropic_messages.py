@@ -57,6 +57,7 @@ class AnthropicMessages:
             "max_tokens": Outcome.TRUNCATED,
             "refusal": Outcome.REFUSED,
             "model_context_window_exceeded": Outcome.REFUSED,
+            "schema_enforcement_failed": Outcome.REFUSED,
         }
         return Completion(
             api="anthropic.messages",

@@ -2,6 +2,7 @@
 
 import asyncio
 import itertools
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -144,8 +145,8 @@ def test_how_long_to_wait_is_up_to_the_provider(header: str, waits: float | None
 @pytest.mark.parametrize(
     ("raised", "reason"),
     [
-        (httpx2.ConnectError("[Errno 11001] getaddrinfo failed"), "[Errno 11001] getaddrinfo failed"),
-        (httpx2.ReadTimeout(""), "Request timed out"),
+        (httpx2.ConnectError("[Errno 11001] getaddrinfo failed"), r"\[Errno 11001\] getaddrinfo failed"),
+        (httpx2.ReadTimeout(""), "Request (to .+ )?timed out"),  # newer libraries name the host too
     ],
 )
 def test_a_missing_answer_names_the_host_and_the_reason(raised: httpx2.TransportError, reason: str) -> None:
@@ -157,7 +158,7 @@ def test_a_missing_answer_names_the_host_and_the_reason(raised: httpx2.Transport
         (AnthropicMessages(SecretStr("test")), "api.anthropic.com"),
     ):
         error = error_with(adapter, fail)
-        assert str(error).startswith(f"no answer from {host}: {reason}")
+        assert re.match(f"no answer from {host}: {reason}", str(error))
         assert error.retryable and error.status_code is None
 
 

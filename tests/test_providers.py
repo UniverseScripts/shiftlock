@@ -181,6 +181,7 @@ def test_closing_an_adapter_closes_its_connections(adapter: type[OpenAIChat] | t
         ("max_tokens", Outcome.TRUNCATED),
         ("refusal", Outcome.REFUSED),
         ("model_context_window_exceeded", Outcome.REFUSED),
+        ("schema_enforcement_failed", Outcome.REFUSED),  # "Discard the response, and don't run its tool calls."
     ],
 )
 def test_what_claudes_stop_reasons_mean(stop_reason: str, outcome: Outcome) -> None:
