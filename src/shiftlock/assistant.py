@@ -91,8 +91,15 @@ def project_folder() -> Path:
 
 class Assistant:
     def __init__(self) -> None:
-        self.check: BackgroundCheck | None = None
+        self._check: BackgroundCheck | None = None
         self._starting = Lock()
+        self._closed = False
+
+    @property
+    def check(self) -> BackgroundCheck | None:
+        """The latest one. If the next is being set up, this waits for it."""
+        with self._starting:
+            return self._check
 
     def find_retiring_models(self, days: int = 90) -> str:
         folder = project_folder()
@@ -117,24 +124,25 @@ class Assistant:
 
     def run_check(self, max_cost_usd: float) -> str:
         with self._starting:
-            if not (self.check and self.check.running):
+            if not (self._check and self._check.running):
                 plan = self._plan(max_cost_usd)
                 plan.require_prices()
-                self.check = BackgroundCheck(plan)
-            check = self.check
+                if self._closed:
+                    raise ConfigError("The assistant has gone, so no check starts.")
+                self._check = BackgroundCheck(plan)
+            check = self._check
         return check.answer()
 
     def get_check(self) -> str:
-        if self.check:
-            return self.check.answer()
+        if check := self.check:
+            return check.answer()
         try:
             return stored_check()
         except FileNotFoundError:
             raise ConfigError("There is no check yet. Use estimate_check, then run_check.") from None
 
     def stop_check(self) -> str:
-        with self._starting:  # a check that is still being set up gets stopped as well
-            check = self.check
+        check = self.check
         if not (check and check.running):
             return "No check is running."
         check.progress.stop = True
@@ -142,9 +150,10 @@ class Assistant:
 
     def close(self) -> None:
         """The client has gone. Calls that are already under way get a moment, so that their answers are kept."""
-        if self.check:
-            self.check.progress.stop = True
-            self.check.thread.join(SECONDS_TO_FINISH)
+        self._closed = True
+        if check := self.check:
+            check.progress.stop = True
+            check.thread.join(SECONDS_TO_FINISH)
 
     def _plan(self, agreed_usd: float | None = None) -> Plan:
         if not CONFIG_FILE.exists():

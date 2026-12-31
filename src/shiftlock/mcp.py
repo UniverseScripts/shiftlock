@@ -84,7 +84,8 @@ class Server:
         self.instructions = instructions
         self.on_close = on_close
         self.under_way: dict[RequestId, Tool] = {}
-        self.cancelled: set[RequestId] = set()
+        self.cancelled: set[RequestId] = set()  # these get no reply
+        self.interrupted: set[RequestId] = set()  # nor do these, and their work ends or doesn't begin
         self._writing = Lock()
 
     def serve(self, source: TextIO, target: TextIO) -> None:
@@ -164,16 +165,18 @@ class Server:
         self.cancelled.add(request_id)
         tool = self.under_way.get(request_id)
         if tool and tool.on_cancel and not re.search(r"time[d ]*[- ]?out", reason, re.IGNORECASE):
+            self.interrupted.add(request_id)
             tool.on_cancel()
 
     def _call(self, request_id: RequestId, params: Message, tool: Tool | None) -> Message:
         if tool is None:
             return failure(request_id, INVALID_PARAMS, f"Unknown tool: {params.get('name')}")
         arguments = params.get("arguments") or {}
-        failed = True
+        text, failed = "Interrupted.", True
         try:
             jsonschema.validate(arguments, tool.schema)
-            text, failed = tool.run(**arguments), False
+            if request_id not in self.interrupted:
+                text, failed = tool.run(**arguments), False
         except jsonschema.ValidationError as error:
             text = "Wrong arguments: " + ": ".join([*map(str, error.path), error.message])
         except ShiftlockError as error:
