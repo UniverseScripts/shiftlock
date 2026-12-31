@@ -1,6 +1,8 @@
 """JSON answers that are built in another way: the app looks for its data where the old model always put it."""
 
+import html
 import json
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -625,6 +627,25 @@ def test_a_field_that_nobody_asked_for_may_go() -> None:
     assert len(faults(old, new, prompt="Give the title and the ID.")) == 4
 
 
+WRITTEN: list[Callable[[str], str]] = [
+    lambda task: json.dumps({"task": task}),
+    lambda task: json.dumps({"payload": json.dumps({"task": task})}),
+    lambda task: json.dumps({"task": task}, ensure_ascii=False).replace("/", "\\/"),
+    lambda task: html.escape(task).encode("ascii", "xmlcharrefreplace").decode(),
+]
+
+
+@pytest.mark.parametrize("written", WRITTEN)
+def test_a_prompt_with_codes_in_it_asks_for_the_same_fields(written: Callable[[str], str]) -> None:
+    """In JSON a new line is the code \\n: "...\\nsummary" doesn't ask for a "nsummary"."""
+    whole = {"title": "News", "summary": "It rains.", "\u00fcberblick": "Rain", "in/out": "in"}
+    task = 'Return JSON with title.\nsummary: "one sentence"\n\u00fcberblick: one word\nin/out: "in" or "out"'
+    for name in ("summary", "\u00fcberblick", "in/out"):
+        without = {field: value for field, value in whole.items() if field != name}
+        found = faults([[whole] * 3] * 4, [[without] * 3] * 4, prompt=written(task))
+        assert found.get("r0") == f"{name} is missing", name
+
+
 ARTICLE = 'Return STRICT JSON: {"summary": "3 bullet summary", "skills": ["skill1", "skill2"]}'
 
 
@@ -636,6 +657,8 @@ def test_the_form_that_the_request_shows_is_no_fault() -> None:
     assert compared(old, [[asked] * 3] * 4, prompt=ARTICLE)[1].decision is Decision.CONDITIONAL
     assert faults(old, [[other] * 3] * 4, prompt=ARTICLE)["r0"] == "skills is a text instead of a list"
     assert faults(old, [[asked] * 3] * 4)["r0"] == "summary is a text instead of a list"
+    for written in WRITTEN:
+        assert faults(old, [[asked] * 3] * 4, prompt=written(ARTICLE)) == {}
 
 
 @pytest.mark.parametrize(

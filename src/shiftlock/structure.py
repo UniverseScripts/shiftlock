@@ -12,7 +12,7 @@ from functools import cached_property
 from typing import Any
 
 from shiftlock.domain import Completion, TestCase, read_json
-from shiftlock.instructions import Instructions, instructions
+from shiftlock.instructions import Instructions, instructions, searchable
 from shiftlock.values import content_of, is_nothing
 
 USUAL = 0.95  # of the old answers. The app's code may never have met what is rarer
@@ -26,7 +26,8 @@ ITEM = "[]"
 LIST, OBJECT, TEXT, NULL = "a list", "an object", "a text", "null"
 CONTAINERS = {LIST, OBJECT}
 
-EXAMPLE = re.compile(r'"([^"\n]{1,60})"\s*:[ \t]*(\[\s*)?("[^"\n]{0,300}"?|[\[{]|[<\w][^\n,}]{0,60})?')
+# They may overlap: in {"task": "Return {"title": "a text"}"}, one mark can end a value and begin the next name.
+EXAMPLE = re.compile(r'(?="([^"\n]{1,60})"\s*:[ \t]*(\[\s*)?("[^"\n]{0,300}"?|[\[{]|[<\w][^\n,}]{0,60})?)')
 SHOWS_LIST = re.compile(r"\b(array|list)\b|\[", re.IGNORECASE)
 SHOWS_OBJECT = re.compile(r"\b(object|dict)\b|\{", re.IGNORECASE)
 WHOLE_LIST = re.compile(r"\bjson (array|list)\b|\b(array|list) of (json )?objects\b", re.IGNORECASE)
@@ -396,7 +397,8 @@ def by_object(fields: Iterable[Place]) -> dict[Place, list[Place]]:
 def words_of(case: TestCase) -> str:
     contents = [message.get("content") for message in case.messages]
     parts = [part for content in contents for part in (content if isinstance(content, list) else [{"text": content}])]
-    return "\n".join(part["text"] for part in parts if isinstance(part, dict) and isinstance(part.get("text"), str))
+    texts = [part["text"] for part in parts if isinstance(part, dict) and isinstance(part.get("text"), str)]
+    return searchable("\n".join(texts))
 
 
 def asked_for(fields: Collection[Place], said: str) -> set[Place]:

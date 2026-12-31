@@ -1,5 +1,6 @@
 """Requests with the same instructions belong to the same step of an app. A log doesn't name the steps."""
 
+import json
 from typing import Any
 
 import pytest
@@ -13,6 +14,7 @@ from shiftlock.instructions import (
     instructions,
     letters_in_common,
     message_text,
+    searchable,
     system_prompt,
 )
 
@@ -124,3 +126,21 @@ def test_the_text_of_a_message() -> None:
     assert system_prompt(TestCase(id="r", messages=talk)) == "Help."
     assert first_message(TestCase(id="r", messages=talk)) == "Hi"
     assert first_message(TestCase(id="r", messages=talk[:1])) == ""
+
+
+@pytest.mark.parametrize("text", ["Kestrel\u2019s mail", "C:\\Users", "R&D; 5 < 6", "a\\", ""])
+def test_a_text_without_codes_stays_as_it_is(text: str) -> None:
+    assert searchable(text) == text
+
+
+def test_what_a_model_reads_in_a_text_with_codes_can_be_found() -> None:
+    assert searchable("Kestrel&#8217;s R&amp;D") == "Kestrel&#8217;s R&amp;D\nKestrel\u2019s R&D"
+    assert searchable(r"one\ntwo \"three\" 1\/2 \ud83d\ude00").split("\n", 1)[1] == 'one\ntwo "three" 1/2 \U0001f600'
+    text = "Kestrel\u2019s"
+    for _ in range(3):
+        text = json.dumps(text)
+    assert "Kestrel\u2019s" in searchable(text), "JSON in JSON in JSON"
+
+
+def test_a_text_full_of_codes_takes_no_time() -> None:
+    assert searchable("&" + "amp;" * 100_000).count("\n") == 3
