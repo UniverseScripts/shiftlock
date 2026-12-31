@@ -7,7 +7,7 @@ from threading import Event, Timer
 
 import pytest
 
-from shiftlock import assistant, compare
+from shiftlock import assistant, compare, mcp
 from shiftlock.assistant import Assistant
 from shiftlock.config import Config
 from shiftlock.domain import Completion, TestCase
@@ -218,6 +218,50 @@ def test_an_interruption_during_the_set_up_is_not_lost(helper: Assistant, monkey
 
     Server(helper.tools(), "").serve(client(), io.StringIO())  # type: ignore[arg-type]
     assert len(provider.calls) <= 1
+
+
+def test_nor_is_one_that_comes_before_the_set_up(helper: Assistant, monkeypatch: pytest.MonkeyPatch) -> None:
+    released, checking, interrupted = Event(), Event(), Event()
+    provider = block_until(released, monkeypatch)
+    released.set()
+
+    def slow_validate(*args: object) -> None:
+        checking.set()
+        interrupted.wait(10)
+
+    monkeypatch.setattr(mcp.jsonschema, "validate", slow_validate)
+
+    def client() -> Iterator[str]:
+        yield json.dumps({"id": 1, "method": "tools/call", "params": RUN})
+        assert checking.wait(10)
+        yield json.dumps(cancel(""))
+        interrupted.set()
+
+    Server(helper.tools(), "").serve(client(), io.StringIO())  # type: ignore[arg-type]
+    assert not provider.calls
+
+
+@pytest.mark.parametrize("is_setting_up", [True, False])
+def test_a_client_that_leaves_before_the_first_call_pays_nothing(
+    helper: Assistant, monkeypatch: pytest.MonkeyPatch, is_setting_up: bool
+) -> None:
+    """Otherwise the check would go on for some seconds with nobody there to see the result."""
+    provider, setting_up, make_plan = FakeProvider(same_answer), Event(), assistant.make_plan
+    monkeypatch.setattr(compare, "create_provider", lambda name: provider)
+
+    def slow_plan(config: Config) -> object:
+        setting_up.set()
+        time.sleep(0.2)
+        return make_plan(config)
+
+    monkeypatch.setattr(assistant, "make_plan", slow_plan)
+
+    def client() -> Iterator[str]:
+        yield json.dumps({"id": 1, "method": "tools/call", "params": RUN})
+        assert not is_setting_up or setting_up.wait(10)
+
+    Server(helper.tools(), "", helper.close).serve(client(), io.StringIO())  # type: ignore[arg-type]
+    assert not provider.calls
 
 
 def test_a_cancel_that_comes_too_late_stops_nothing(helper: Assistant, monkeypatch: pytest.MonkeyPatch) -> None:
