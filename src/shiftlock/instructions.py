@@ -3,6 +3,8 @@
 The log doesn't name the steps, so this has to tell them apart. A name, a date or a long text in it makes no new step.
 """
 
+import html
+import json
 import re
 from collections import Counter
 from collections.abc import Iterable
@@ -16,6 +18,8 @@ SEVERAL = 3  # what fewer requests have in common can be chance
 FRAME = 50  # letters: with as many in common at the beginning and the end, it doesn't matter what stands between
 MOST_WORDS = 300  # at the beginning and at the end of long instructions
 MOST_SENTENCES = 10  # of a user's message that can be instructions
+MOST_LAYERS = 3  # of codes: JSON in JSON in JSON
+CODES = re.compile(r'(?:\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))+')
 
 Words = tuple[str, ...]
 
@@ -82,6 +86,18 @@ def message_text(message: dict[str, Any]) -> str:
         content = "\n".join(part["text"] for part in content if isinstance(part.get("text"), str))
     calls = (call.get("function", {}) for call in message.get("tool_calls") or [])
     return "\n".join([content or "", *(f"{call.get('name')}({call.get('arguments')})" for call in calls)]).strip()
+
+
+def searchable(text: str) -> str:
+    """The text, and below it what a model reads there. JSON or a web page in it has codes: \\n, \\u2019 or &#8217;."""
+    layers = [text]
+    while len(layers) <= MOST_LAYERS and (below := without_codes(layers[-1])) != layers[-1]:
+        layers.append(below)
+    return "\n".join(layers)
+
+
+def without_codes(text: str) -> str:
+    return html.unescape(CODES.sub(lambda codes: str(json.loads(f'"{codes[0]}"')), text))
 
 
 def letters_in_common(one: Words, other: Words) -> int:
