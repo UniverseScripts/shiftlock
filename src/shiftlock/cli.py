@@ -20,8 +20,11 @@ from shiftlock.compare import ask, compare, make_plan, plan_to_save
 from shiftlock.config import CONFIG_FILE, MAP_FILE, TEMPLATE, load_config
 from shiftlock.domain import Decision, is_rejection
 from shiftlock.errors import ConfigError, ExitCode, ShiftlockError, StoppedError, SuiteImportError
+from shiftlock.github import last_runs
 from shiftlock.health import compare_records, days_of_change, field_names, is_wanted
 from shiftlock.importers.openai_jsonl import import_openai_jsonl
+from shiftlock.joblog import is_pack, read_log
+from shiftlock.log_summary import log_summary, logs_exit_code, runs_exit_code, runs_summary
 from shiftlock.mcp import serve_stdio
 from shiftlock.refused import refused_settings
 from shiftlock.report import load_decision
@@ -146,8 +149,17 @@ def map_steps() -> None:
 @app.command()
 def health(
     data: Annotated[
-        Path, typer.Argument(exists=True, help="What your app saved: a JSON, JSONL, CSV or TSV file, or a folder.")
-    ],
+        Path | None,
+        typer.Argument(exists=True, help="What your app saved: a JSON, JSONL, CSV or TSV file, or a folder."),
+    ] = None,
+    log: Annotated[
+        Path | None,
+        typer.Option(exists=True, dir_okay=False, help="Or the log of one run: a text file, or the zip from GitHub."),
+    ] = None,
+    github: Annotated[
+        str | None,
+        typer.Option(metavar="OWNER/REPOSITORY", help="Or the last run of each GitHub Actions workflow. Needs gh."),
+    ] = None,
     since: Annotated[
         datetime | None, typer.Option(formats=["%Y-%m-%d"], help="The day on which the model changed.")
     ] = None,
@@ -160,7 +172,15 @@ def health(
     ] = None,
     date_field: Annotated[str | None, typer.Option(help="The field with the day on which a record was saved.")] = None,
 ) -> None:
-    """Did an AI step break without an error? Compares your app's saved data before and after a model ended."""
+    """Did an AI step break without an error? Looks at what your app saved around the day on which its model ended,
+    or at what its log says."""
+    if [data, log, github].count(None) != 2:
+        raise ConfigError("name one of these: what your app saved, the log of a run (--log) or a repository (--github)")
+    if data is None:
+        if since or model or fields or date_field:
+            raise ConfigError("--since, --model, --field and --date-field are for saved data, not for a log")
+        health_of_jobs(log, github)
+        return
     days = {since.date(): [model] if model else []} if since else days_of_change(model, Path())
     tables, left_out = read_tables(data, date_field)
     names = {name for table in tables for name in field_names(table)}
@@ -186,6 +206,17 @@ def health(
     in_doubt = any(item.unsure or item.too_much_left_out or item.has_far_fewer for item in everything)
     compared = any(item.fields for item in everything)
     raise typer.Exit(ExitCode.GO if compared and not in_doubt else ExitCode.INCONCLUSIVE)
+
+
+def health_of_jobs(log: Path | None, repository: str | None) -> None:
+    if log:
+        report = read_log(log)
+        say(log_summary(log.name, report, is_text=not is_pack(log)))
+        raise typer.Exit(logs_exit_code({report.state}))
+    say(f"Reading the last runs of {repository} on GitHub. This can take half a minute.", err=True)
+    runs = last_runs(repository or "")
+    say(runs_summary(runs))
+    raise typer.Exit(runs_exit_code(runs))
 
 
 @app.command()
