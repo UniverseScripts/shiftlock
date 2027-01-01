@@ -61,17 +61,17 @@ SAYS = {
     Cause.SETTING: re.compile(
         r"Unsupported (?:parameter|value): [`'\"]([\w.\[\]]{2,60})[`'\"]|`(\w{2,60})` is deprecated for this model"
     ),
-    Cause.CREDIT: re.compile(
-        rf"{ACCOUNT_PROBLEM.pattern}|You have no credits remaining"
-        r"|exceeded your current quota(?=.{0,120}platform\.openai)"  # Google says it about a limit per minute, too
-        r"|prepayment credits are depleted|Insufficient Balance"
-    ),
     Cause.KEY: re.compile(
         r"Incorrect API key provided|invalid_api_key|invalid x-api-key|API key not valid|You didn't provide an API key"
         r"|x-api-key header is required|api_key client option must be set|Could not resolve authentication method"
-        r"|Error code: 401(?= - )"
+        r"|not scoped to a workspace|Error code: 401(?= - )"
         r"|(?i:openai|anthropic|claude|gemini|groq|llm|codex).{0,60}(?P<said>(?i:401 Unauthorized|invalid API key))"
         rf"|{http_error(HTTP_STATUS[Cause.KEY], f'https://{HOSTS}')}"
+    ),
+    Cause.CREDIT: re.compile(  # its words include the one about the workspace
+        rf"{ACCOUNT_PROBLEM.pattern}|You have no credits remaining"
+        r"|exceeded your current quota(?=.{0,120}platform\.openai)"  # Google says it about a limit per minute, too
+        r"|prepayment credits are depleted|Insufficient Balance"
     ),
     Cause.REQUEST: re.compile(http_error(HTTP_STATUS[Cause.REQUEST])),
 }

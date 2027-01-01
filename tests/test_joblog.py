@@ -53,6 +53,7 @@ def test_a_log_that_names_a_model_that_is_gone():
         ("The api_key client option must be set either by passing api_key to the client", Cause.KEY, None),
         ("Could not resolve authentication method. Expected one of apiKey, authToken", Cause.KEY, None),
         ("Error code: 401 - Token is invalid.", Cause.KEY, None),
+        ("Error code: 400 - This API key is not scoped to a workspace.", Cause.KEY, None),
         ('HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 401 Unauthorized"', Cause.KEY, None),
         ("401 Client Error: Unauthorized for url: https://api.openai.com/v1/chat/completions", Cause.KEY, None),
         ("Error code: 429 - You have no credits remaining. Add credits to continue", Cause.CREDIT, None),

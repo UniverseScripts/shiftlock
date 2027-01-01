@@ -24,7 +24,8 @@ shiftlock run                    # asks before spending, then prints the verdict
 shiftlock report                 # show the latest verdict again
 shiftlock save                   # no time to test yet? keep the old model's answers before it is gone
 shiftlock map                    # what depends on each model; your coding assistant draws it
-shiftlock health data/           # the model is gone already? find out if your app broke without an error
+shiftlock health --github me/app # the model is gone already? find out if your jobs hide that the AI is refused
+shiftlock health data/           # or if your app broke without an error: compares what it saved
 ```
 
 To try it without your own data, import `examples/support-bot.jsonl` (20 invented requests to a support bot) or
@@ -198,9 +199,48 @@ that the old model refused is asked again in every run, as long as the model sti
 
 ## Is your AI step still working?
 
-Some apps carry on without an error after their model has ended. A fallback writes the same label every time, or a
-field stays empty, and every run looks fine. `shiftlock health` compares what your app saved before and after that day.
-This example uses invented support tickets:
+Some apps carry on after their model has ended, and every run looks fine. `shiftlock health` looks for the signs in the
+log of your job or in what your app saved. It calls no model.
+
+### What the log says
+
+Many apps catch the error, print it and go on, so the job ends as successful and nobody reads its log. `--github` reads
+the last run of each of your GitHub Actions workflows. This example is invented:
+
+```text
+$ shiftlock health --github me/app
+Digest: the AI is refused
+  "The model `gpt-4-turbo` has been deprecated" (2 times)
+    Shut down on 2026-10-23. The provider names gpt-5.6-sol
+  Refused since 2026-10-23. The run before, on 2026-10-22, had no refusal
+  GitHub shows the last run as successful: 2026-12-31, https://github.com/me/app/actions/runs/3
+
+Weekly report: the log doesn't say whether the AI answered. The job has a key for it (GEMINI_API_KEY)
+  GitHub shows the last run as successful: 2026-12-28, https://github.com/me/app/actions/runs/2
+
+No sign of an AI in the last run: Tests, Lint
+
+Next: shiftlock init --from gpt-4-turbo
+Let your app print its errors, or compare what it saves: shiftlock health DATA
+Let a job fail when its AI is refused. Then GitHub shows it as failed
+```
+
+- **`--github OWNER/REPOSITORY`** needs GitHub's own program [`gh`](https://cli.github.com) and your login there, which
+  shiftlock never sees. It only reads, and only runs on the default branch. GitHub deletes old logs, by default
+  [after 90 days](https://docs.github.com/en/organizations/managing-organization-settings/configuring-the-retention-period-for-github-actions-artifacts-and-logs-in-your-organization).
+- **`--log FILE`** reads the log of one run from anywhere: a text file, or the zip that GitHub lets you download.
+- **What counts as refused:** the words with which OpenAI, Anthropic, Google and some others turn down a model, a setting
+  or a key, or say that there are no credits left. A provider that is only busy doesn't count.
+- **Nothing else of the log is repeated,** because a log can hold anything. You see only the words that shiftlock knows,
+  the name of the model or setting, and the line.
+- **Exit code:** 1 if the AI is refused, 0 if it answered and no call was refused, and 3 if nobody can tell, for example
+  because your app prints no errors.
+
+### What your app saved
+
+A fallback writes the same label every time, or a field stays empty, and the log says nothing. `shiftlock health DATA`
+compares what your app saved before and after the day on which its model ended. This example uses invented support
+tickets:
 
 ```text
 $ shiftlock health tickets.json
@@ -235,7 +275,7 @@ If your model doesn't write that field, name the ones it writes with --field, or
 - **What it can't tell you:** whether the texts are still good, and whether the model or a new version of your app
   caused the change.
 
-It calls no model and sends nothing. The values that it prints come from your data.
+This sends nothing. The values that it prints come from your data.
 
 ## Checks
 
@@ -394,7 +434,7 @@ You use your own keys, so every run spends credit on your provider account.
 ## Privacy
 
 There is no telemetry. Keys are read only from environment variables and are redacted from all
-output. See [SECURITY.md](SECURITY.md).
+output. `shiftlock health --github` asks GitHub through your own `gh`. See [SECURITY.md](SECURITY.md).
 
 ## Development
 
