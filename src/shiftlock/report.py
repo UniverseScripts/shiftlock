@@ -9,6 +9,7 @@ from jinja2 import Environment, PackageLoader, select_autoescape
 
 from shiftlock import __version__
 from shiftlock.checks import unread_answers
+from shiftlock.command import shiftlock
 from shiftlock.config import Config
 from shiftlock.domain import CaseResult, CheckResult, Role, Verdict
 from shiftlock.fix import describe
@@ -152,6 +153,6 @@ def candidate_failures(
 def load_decision(run_id: str | None) -> tuple[str, dict[str, Any]]:
     runs = sorted(path for path in RUNS.glob("*") if (path / "decision.json").exists()) if RUNS.exists() else []
     if not runs:
-        raise FileNotFoundError("no runs found. Run `shiftlock run` first.")
+        raise FileNotFoundError(f"no runs found. Run `{shiftlock('run')}` first.")
     directory = RUNS / run_id if run_id else runs[-1]
     return directory.name, json.loads((directory / "decision.json").read_text(encoding="utf-8"))
