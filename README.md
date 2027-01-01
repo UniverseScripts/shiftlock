@@ -46,14 +46,16 @@ Answered by another model, without an error:
 
 Shutting down within 90 days:
   gpt-4o  2027-01-14 (20 days left)  ->  gpt-6-luna
-    app/llm.py:12, config/models.yaml:3
+    app/llm.py:13, config/models.yaml:3
 
 Settings in your calls that gpt-6-luna refuses:
   max_tokens
-    app/llm.py:14
+    app/llm.py:8
   temperature other than 1
-    app/llm.py:13
+    app/llm.py:8
   What helps: rename max_tokens to max_completion_tokens, set reasoning_effort=none
+
+The code leaves the model, the host or some settings of 1 call open: app/llm.py:18
 ```
 
 - It makes no API calls. The exit code is `1` if a model needs your attention and `0` if not, so it can
@@ -66,10 +68,12 @@ Settings in your calls that gpt-6-luna refuses:
 - Azure, Bedrock, Vertex, OpenRouter and other hosts set their own dates, so it lists those models without one. It
   knows the host by the model's name (`azure/gpt-4o`), the setting (`AZURE_OPENAI_DEPLOYMENT`) or the call
   (`AzureChatOpenAI(...)`). If your code names the host somewhere else, you see the provider's own date.
-- For the refused settings it reads calls to OpenAI's Chat Completions and Anthropic's Messages, in any language that
-  puts a call's settings in brackets. It knows [these refusals](#retest-with-a-fix). It misses
-  settings that your code adds elsewhere or that a library such as LangChain sends, calls in notebooks, and calls to the
-  Responses API. It leaves out calls to other hosts. Refused settings alone don't change the exit code.
+- For the refused settings it reads calls to OpenAI's Chat Completions and Anthropic's Messages: plain web requests, and
+  calls through their libraries for Python, JavaScript, Go, PHP and Ruby. It follows the names in a file, such as
+  `**SETTINGS`, but runs nothing. It knows [these refusals](#retest-with-a-fix), which alone don't change the exit code.
+- Calls to other hosts are left out. If the code leaves the host, the model or a setting open, for example because it
+  comes from another file, shiftlock says which call that is. It can't read the libraries for Java and C#, others such
+  as LangChain, notebooks, and calls to the Responses API.
 - It can't see everything. It opens code and settings files and says which other types it left closed, such as
   documents and data. It never opens `.env` files, and it can't know a model name that your code builds while it runs.
 - Finding a model works for all three providers. Testing one works for OpenAI and Anthropic.

@@ -12,10 +12,11 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
-from shiftlock.calls import Call, calls_in, without_comments
+from shiftlock.calls import Call, calls_in
 from shiftlock.config import CONFIG_FILE, MAP_FILE
 from shiftlock.files import encoding
 from shiftlock.retirements import final_replacement, find_retirement, last_versions, load_retirements
+from shiftlock.source import without_comments
 
 WEB = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".vue", ".svelte", ".astro", ".html", ".php"}
 CODE = {
@@ -254,7 +255,7 @@ def is_for_chat(model: str) -> bool:
 
 
 def scan_text(path: str, text: str) -> list[Hit]:
-    lines = text.splitlines()
+    lines = text.split("\n")
     return [Hit(path, index + 1, *found) for index in range(len(lines)) for found in models_in(lines, index)]
 
 
@@ -288,7 +289,7 @@ def read(path: Path) -> str | None:
         content = path.read_bytes()
     except OSError:
         return None
-    return content.decode(encoding(content), errors="ignore")
+    return content.decode(encoding(content), errors="ignore").replace("\r\n", "\n").replace("\r", "\n")
 
 
 def scan_path(root: Path) -> Scan:

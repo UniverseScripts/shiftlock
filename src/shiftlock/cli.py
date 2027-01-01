@@ -110,6 +110,7 @@ def scan(
     result = scan_path(path)
     models = find_models(result.hits, today, days)
     if as_json:
+        calls = refused_settings(result.calls, result.in_code)
         report = {
             "today": today.isoformat(),
             "days": days,
@@ -118,7 +119,8 @@ def scan(
             "skipped": result.skipped,
             "other_types": result.other_types,
             "models": [item.to_json() for item in models],
-            "refused_settings": [item.to_json() for item in refused_settings(result.calls, result.in_code)],
+            "refused_settings": [item.to_json() for item in calls.refused],
+            "calls": {"read": calls.read, "open": calls.open},
         }
         typer.echo(json.dumps(report, indent=2))
     else:

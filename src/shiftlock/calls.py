@@ -7,9 +7,13 @@ a dictionary, an object or a struct.
 import re
 from bisect import bisect_left
 from collections.abc import Iterator
-from dataclasses import dataclass, field
-from pathlib import PurePath
+from dataclasses import dataclass
+from functools import lru_cache
 from typing import NamedTuple
+
+from shiftlock.fix import ASSISTANT_LAST, ROLE_FUNCTION
+from shiftlock.hosts import NOWHERE, OTHER, SIGN, STRUCTS, Hosts
+from shiftlock.source import TAKEN_APART, Pair, Source, Span
 
 UNKNOWN = object()  # the code works the value out while it runs
 
@@ -17,212 +21,186 @@ SETTINGS = (
     *("temperature", "top_p", "top_k", "logprobs", "presence_penalty", "frequency_penalty", "logit_bias"),
     *("max_tokens", "stop", "tools", "functions", "tool_choice", "reasoning_effort"),
 )
-API_NAMES = {name.replace("_", ""): name for name in ("model", "messages", *SETTINGS)}  # maxTokens, MaxTokens
+NAMES = {"model", "messages", "extra_body", *SETTINGS}
+OTHER_SPELLINGS = {name.replace("_", ""): name for name in NAMES}  # MaxTokens, maxTokens
+# In these languages the library translates its own spelling into the names of the API
+TRANSLATED = {".go", ".cs", ".php", ".swift", ".kt", ".kts", ".java", ".scala", ".groovy", ".dart", ".fs", ".vb"}
 
-# '{"model": ...}' is the body of a curl command, so it counts as code.
-TEXT = (
-    r'"""[\s\S]*?"""|\'\'\'[\s\S]*?\'\'\'|"(?:\\[\s\S]|[^"\\\n])*"'
-    r'|\'(?!\{\s*")(?:\\[\s\S]|[^\'\\\n])*\'|`(?:\\[\s\S]|[^`\\])*`'
+# del body["max_tokens"]; body.pop("max_tokens"); { k: v ... if k != "max_tokens" }
+NAMED = rf"(?P<{{}}>{'|'.join(SETTINGS)})\b"
+TAKEN_OUT = re.compile(
+    rf"\b(?:del|delete|unset\s*+\()\s*+\$?[\w.]+\s*+(?:\[\s*+[\"'`:]|\.|->){NAMED.format('deleted')}"
+    rf"|\.(?:pop|delete|[rR]emove|except!?)\s*+\(\s*+[\"':]{NAMED.format('popped')}"
+    rf"|(?:!==?|\bnot\s++in)\s*+[(\[{{]?\s*+[\"'](?!stop\b){NAMED.format('filtered')}"  # not finish_reason != "stop"
 )
-HASH_COMMENTS = re.compile(rf"(?P<text>{TEXT})|#[^\n]*")
-SLASH_COMMENTS = re.compile(rf"(?P<text>{TEXT})|//[^\n]*|/\*[\s\S]*?\*/")
-USE_HASH = set(
-    [".py", ".rb", ".r", ".jl", ".ex", ".exs", ".pl", ".sh", ".bash", ".zsh", ".fish", ".ps1", ".yml", ".yaml", ".toml"]
-)
-TOKEN = re.compile(rf"{TEXT}|([()\[\]{{}},;])")
-SPACE = re.compile(r"\s*")
-# model=MODEL, model: MODEL, "model": MODEL, 'model' => MODEL
-PAIR = re.compile(r"(?:([A-Za-z_]\w*)|([\"'`])(\w+)\2)(\?)?\s*(?:=>|=(?![=>])|:(?![:=]))")
-NAME_ONLY = re.compile(r"([A-Za-z_]\w*)\s*(?=[,}])")  # { model, messages }
+LEFT_BEHIND = re.compile(r"\{([^{}]{1,400}),\s*\.\.\.\w+\s*\}\s*=(?![=>])")  # { max_tokens, ...rest } = body
 
-OPENAI_CALL = re.compile(
-    r"(?:chat\.completions\.(?:with_\w+\.)?(?:create|parse|stream|runTools)|ChatCompletion\.a?create)\s*$"
-)
-CLAUDE_CALL = re.compile(r"\bmessages\.(?:with_\w+\.)?(?:create|parse|stream)\s*$")
-OPENAI_SIGN = re.compile(r"chat/completions|chat\.completions|ChatCompletion\b")
-CLAUDE_SIGN = re.compile(r"v1/messages|\bmessages\.(?:with_\w+\.)?(?:create|parse|stream)\b")
-ABOUT_CLAUDE = re.compile("anthropic|claude", re.IGNORECASE)  # Twilio has a messages.create, too
-HOST = re.compile(
-    r"api\.(?P<own>openai|anthropic)\.com"
-    r"|openrouter\.ai|models\.github\.ai|azure\.com|AzureOpenAI\(|generativelanguage|dashscope|:11434"
-    r"|(?:router|api-inference)\.huggingface\.co"
-    r"|api\.(?:groq|deepseek|together|mistral|x|perplexity|cerebras|fireworks|moonshot|siliconflow|nvidia)\."
-)
-CONSTANT = re.compile(r"\s*(?:export\s+)?(?:const\s+)?([A-Z][A-Z0-9_]+)\s*(?::[^=\n]{0,40})?=(?![=>])")
-IN_CAPITALS = re.compile(r"\b[A-Z][A-Z0-9_]+\b")
-CHOOSES_A_HOST = re.compile(r"base_?url|AzureOpenAI\(", re.IGNORECASE)
-BEFORE = 80  # letters before a bracket that hold the name of the call
-CLOSE_BY = 1500  # letters between an address and its request, about 40 lines
+MESSAGES = re.compile(r"\b[Mm]essages\b")
+# What a file needs to be worth reading: the methods of a library, its types or the address of an API
+TYPES_OF_LIBRARIES = "|".join(names.pattern for names in STRUCTS.values())
+WORTH_READING = re.compile(rf"{SIGN.pattern}|[mM]essages\s*(?:\?\.|!?\.|->)|chat\s*\(|{TYPES_OF_LIBRARIES}")
 
-TYPE = re.compile(r"&?(?:str|string|String|Option<.*>)")  # model: string
-DEFINITION = re.compile(r"\s*(?::[^={;()]*)?(?:=>|\{)")  # function ask({ model, messages }) {
-TAKEN_APART = re.compile(r"\s*=(?![=>])")  # const { model, messages } = body
+TYPE = re.compile(r"&?(?:'\w+\s+)?(?:str|string|String|Option<.*>|Optional\[.*\]|[\w.]+\[\])")  # model: string
+TYPE_BEFORE = re.compile(
+    r"\b(?:interface|struct|class|enum|trait|protocol)\s+\w[^;{}()=]*$|\btype\s+\w+[^;{}()=]*=\s*$|\bas\s*$|<\s*$"
+    r"|\btype\s+\w+\s+struct\s*$"
+)
+SCHEMA = re.compile(r"(?:z|zod|[jJ]oi|[yY]up|Type|t|v|S|Schema)\s*\.\s*[a-zA-Z]+\s*\(")  # z.string()
+SCHEMA_KEYS = {"type", "$ref", "ref", "items", "enum", "anyOf", "description"}
+IMPORTED = re.compile(r"\b(?:import|export)\s+(?:type\s+)?(?:[\w$]+\s*,\s*)?$")  # import { model, messages } from
+OBJECT = re.compile(r"\b(?:dict|array|list)\s*$")  # dict(model=MODEL)
+
 NOT_SENT = re.compile(r"(?:\w+\.)*(?:None|null|nil|undefined|NOT_GIVEN|NotGiven\(\)|omit|Omit\(\))|\[\s*\]|\{\s*\}")
-NUMBER = re.compile(r"(-?\d*\.?\d+)[fFdD]?")
+NUMBER = re.compile(r"(-?(?:\d+(?:\.\d*)?|\.\d+))[fFdD]?")
+IN_GO = re.compile(r"(?:openai|anthropic|param)\.(?:Float|Int|Bool|String|NewOpt)\((.*)\)")  # openai.Float(0.2)
+FUNCTION_ROLE = re.compile(r"\brole[\"']?\s*(?:=>|:|=(?!=))\s*[\"']function[\"']")
 
 
-@dataclass(frozen=True)
-class Setting:
+class Setting(NamedTuple):
     line: int
     value: object  # a number, a text, True or False, or UNKNOWN
+
+
+class Piece(NamedTuple):
+    text: str
+    line: int
 
 
 @dataclass(frozen=True)
 class Call:
     path: str
-    provider: str
-    model: str  # as the code puts it: "gpt-4o" in quotes, or a name such as MODEL
-    model_line: int
+    provider: str | None  # None if the code leaves open who gets it
+    models: list[Piece]  # what the call says, such as MODEL or "gpt-4o", and then what its names stand for
     settings: dict[str, Setting]
-
-
-@dataclass
-class Brackets:
-    start: int
-    outer: "Brackets | None"
-    end: int = 0
-    pairs: dict[str, tuple[int, str]] = field(default_factory=dict)  # by name: where it stands, and its value
-    is_type: bool = False  # { model?: string }
-    pending: tuple[str, int, int] | None = None
-
-
-class Address(NamedTuple):
-    start: int
-    owner: str | None  # None for another host
+    is_open: bool = False  # the code may send more settings than these
 
 
 def calls_in(path: str, text: str) -> list[Call]:
-    to_openai, to_claude = bool(OPENAI_SIGN.search(text)), bool(CLAUDE_SIGN.search(text))
-    if not (to_openai or to_claude):
+    if not (MESSAGES.search(text) and WORTH_READING.search(text)):
         return []
-    to_claude &= bool(ABOUT_CLAUDE.search(text))
-    sign = None if to_openai == to_claude else "openai" if to_openai else "anthropic"
-    text = without_comments(path, text)
-    addresses = addresses_in(text)
-    calls = []
-    for found in list(brackets_in(text)):
-        if not {"model", "messages"} <= found.pairs.keys() or found.is_type or TYPE.fullmatch(found.pairs["model"][1]):
+    source = Source(path, text)
+    hosts = Hosts(source)
+    found = requests_in(source)
+    source.hidden = {pairs["model"].at for _, pairs in found}
+    sends_itself = bool(SIGN.search(source.text))
+    calls: list[Call] = []
+    requests: set[int] = set()
+    for index, pairs in found:
+        if is_description(source, index, pairs) or any(outer in requests for outer in outers_of(source, index)):
             continue
-        if provider := provider_of(text, found, addresses, sign):
-            calls.append(to_call(path, text, provider, found))
+        is_sent = hosts.library_around(index) or is_struct(source, index)
+        if not is_sent and not (sends_itself and is_body(source, index)):
+            continue
+        requests.add(index)
+        owner = hosts.owner_of(index)
+        if owner not in {OTHER, NOWHERE}:
+            calls.append(to_call(source, path, owner, index, pairs))
     return calls
 
 
-def without_comments(path: str, text: str) -> str:
-    """The same text with spaces for the comments, so that everything else stays where it was."""
-    comments = HASH_COMMENTS if PurePath(path).suffix.lower() in USE_HASH else SLASH_COMMENTS
-    last_end = text.rfind("*/") + 1
-    text = text[:last_end] + text[last_end:].replace("/*", "  ")  # never closed: looking for the end would take long
-    return comments.sub(lambda found: found[0] if found["text"] else re.sub(r"[^\n]", " ", found[0]), text)
+def requests_in(source: Source) -> list[tuple[int, dict[str, Pair]]]:
+    """All brackets that name both a model and messages."""
+    around = {source.around(place.start()) for place in MESSAGES.finditer(source.text)} - {-1}
+    found = ((index, pairs_of(source, index)) for index in sorted(around))
+    return [(index, pairs) for index, pairs in found if {"model", "messages"} <= pairs.keys()]
 
 
-def brackets_in(text: str) -> Iterator[Brackets]:
-    """Everything in brackets. A bracket too many, such as one in a regular expression, only spoils its surroundings."""
-    still_open: list[Brackets] = []
-    for token in TOKEN.finditer(text):
-        sign = token[1]
-        if sign is None:  # a text
-            continue
-        if sign in "([{":
-            still_open.append(Brackets(token.start(), still_open[-1] if still_open else None))
-        elif not still_open:
-            continue
-        current = still_open[-1]
-        if current.pending:
-            name, place, value_at = current.pending
-            current.pairs.setdefault(name, (place, text[value_at : token.start()].strip()))
-            current.pending = None
-        if sign in ")]}":
-            current.end = token.end()
-            yield still_open.pop()
-        else:
-            read_name(text, token.end(), current)
+def pairs_of(source: Source, index: int) -> dict[str, Pair]:
+    """What these brackets give to the names of the API."""
+    return in_names_of_the_api(source, source.pairs(index))
 
 
-def read_name(text: str, after: int, current: Brackets) -> None:
-    """What stands behind a bracket or a comma: name=value, or only a name."""
-    space = SPACE.match(text, after)
-    place = space.end() if space else after
-    if pair := PAIR.match(text, place):
-        current.is_type |= bool(pair[4])
-        if name := api_name(pair[1] or pair[3]):
-            current.pending = (name, place, pair.end())
-    elif text[current.start] == "{" and (alone := NAME_ONLY.match(text, place)) and (name := api_name(alone[1])):
-        current.pairs.setdefault(name, (place, alone[1]))
+def in_names_of_the_api(source: Source, pairs: dict[str, Pair]) -> dict[str, Pair]:
+    found: dict[str, Pair] = {}
+    for name, pair in pairs.items():
+        if name not in NAMES and not pair.quoted and source.ending in TRANSLATED:
+            name = OTHER_SPELLINGS.get(name.replace("_", "").lower(), name)
+        if name in NAMES:
+            found.setdefault(name, pair)
+    return found
 
 
-def api_name(name: str) -> str | None:
-    return API_NAMES.get(name.replace("_", "").lower())
+def outers_of(source: Source, index: int) -> Iterator[int]:
+    while (index := source.outers[index]) >= 0:
+        yield index
 
 
-def addresses_in(text: str) -> list[Address]:
-    """Where a known host is named, and where a constant is used that holds its address."""
-    found = [Address(address.start(), address["own"]) for address in HOST.finditer(text)]
-    constants: dict[str, set[str | None]] = {}
-    for address in found:
-        line = text[max(0, address.start - 200) : address.start].rpartition("\n")[2]
-        if constant := CONSTANT.match(line):
-            constants.setdefault(constant[1], set()).add(address.owner)
-    owners = {name: next(iter(owners)) for name, owners in constants.items() if len(owners) == 1}
-    if owners:
-        found += [Address(word.start(), owners[word[0]]) for word in IN_CAPITALS.finditer(text) if word[0] in owners]
-    return sorted(found, key=lambda address: address.start)
+def is_struct(source: Source, index: int) -> bool:
+    name = source.name_before(source.starts[index])
+    return any(names.fullmatch(name) for names in STRUCTS.values())
 
 
-def provider_of(text: str, found: Brackets, addresses: list[Address], sign: str | None) -> str | None:
-    """Who gets this request? None if it isn't one, if it goes to another host, or if the code leaves that open."""
-    library = library_called(text, found)
-    if not library and not is_a_value(text, found):
-        return None
-    if library and not CHOOSES_A_HOST.search(text):
-        return library
-    after = bisect_left(addresses, found.start, key=lambda address: address.start)
-    around = addresses[max(0, after - 1) : after + 1]
-    nearest = min(around, key=lambda address: abs(address.start - found.start), default=None)
-    if nearest and abs(nearest.start - found.start) < CLOSE_BY:
-        return nearest.owner and (library or nearest.owner)
-    if addresses and not any(address.owner for address in addresses):
-        return None
-    return library or sign
+def is_description(source: Source, index: int, pairs: dict[str, Pair]) -> bool:
+    """An interface or a schema says what a request looks like. A block of code isn't one either."""
+    start = source.starts[index]
+    if source.is_block(index) or TYPE_BEFORE.search(source.code, max(0, start - 200), start):
+        return True
+    if source.sign(index) == "{" and next(source.on_this_level(Span(start + 1, source.ends[index] - 1), ";"), 0):
+        return True
+    for pair in (pairs["model"], pairs["messages"]):
+        value = source.text[pair.value.start : pair.value.end]
+        inside = source.at(pair.value.start)
+        if pair.optional or TYPE.fullmatch(value) or SCHEMA.match(value):
+            return True
+        if value.startswith("{") and inside >= 0 and SCHEMA_KEYS & source.pairs(inside).keys():
+            return True
+    return False
 
 
-def library_called(text: str, found: Brackets) -> str | None:
-    """Whose library gets this request: create(model=...) or create({ model: ... })."""
-    for brackets in (found, found.outer):
-        if brackets and text[brackets.start] == "(":
-            before = text[max(0, brackets.start - BEFORE) : brackets.start]
-            if OPENAI_CALL.search(before):
-                return "openai"
-            if CLAUDE_CALL.search(before):
-                return "anthropic"
-    return None
-
-
-def is_a_value(text: str, found: Brackets) -> bool:
+def is_body(source: Source, index: int) -> bool:
     """A dictionary or an object, not the arguments of some function and not a pattern that takes an object apart."""
-    if text[found.start] == "(":
-        return bool(re.search(r"\bdict\s*$", text[max(0, found.start - BEFORE) : found.start]))
-    outer = found.outer
-    in_definition = outer and text[outer.start] == "(" and outer.end and DEFINITION.match(text, outer.end)
-    return not in_definition and not TAKEN_APART.match(text, found.end)
+    start = source.starts[index]
+    if source.sign(index) == "(":
+        return bool(OBJECT.search(source.code, max(0, start - 20), start))
+    if IMPORTED.search(source.code, max(0, start - 200), start):
+        return False
+    while index >= 0 and not source.is_block(index):
+        if index in source.functions.headers or TAKEN_APART.match(source.code, source.ends[index]):
+            return False
+        index = source.outers[index]
+    return True
 
 
-def to_call(path: str, text: str, provider: str, found: Brackets) -> Call:
-    model_at, model = found.pairs["model"]
-    settings = {}
+def to_call(source: Source, path: str, provider: str | None, index: int, pairs: dict[str, Pair]) -> Call:
+    def read(span: Span) -> Piece:
+        return Piece(source.text[span.start : span.end], source.line_of(span.start))
+
+    more = source.more_pairs(index)
+    pairs = in_names_of_the_api(source, more.pairs) | pairs
+    if extra := pairs.get("extra_body"):
+        pairs = pairs | pairs_of(source, inside) if (inside := source.at(extra.value.start)) >= 0 else pairs
+    settings, taken_out = {}, pairs.keys() & settings_taken_out(source)
     for name in SETTINGS:
-        if name in found.pairs:
-            place, value = found.pairs[name]
-            if not NOT_SENT.fullmatch(value):
-                settings[name] = Setting(line_of(text, place), read_value(value))
-    return Call(path, provider, model, line_of(text, model_at), settings)
+        if name in pairs.keys() - taken_out and not NOT_SENT.fullmatch(value := read(pairs[name].value).text):
+            settings[name] = Setting(
+                source.line_of(pairs[name].at), value if name == "tool_choice" else read_value(value)
+            )
+    roles = old_roles(source)
+    if provider != "anthropic" and (place := closest_role(source, pairs["messages"].value, roles)) >= 0:
+        settings[ROLE_FUNCTION] = Setting(source.line_of(place), True)
+    if provider != "openai" and (place := started_answer(source, pairs["messages"].value)) >= 0:
+        settings[ASSISTANT_LAST] = Setting(source.line_of(place), True)
+    models = [read(piece) for level in source.levels(pairs["model"].value) for piece in level]
+    return Call(path, provider, models, settings, is_open=bool(taken_out) or not more.is_all)
 
 
-def line_of(text: str, place: int) -> int:
-    return text.count("\n", 0, place) + 1
+@lru_cache(maxsize=1)
+def settings_taken_out(source: Source) -> set[str]:
+    """Somewhere in this file, by an app that may know the rules of the new models already."""
+    found = {name for taken in TAKEN_OUT.finditer(source.text) for name in taken.groupdict().values() if name}
+    for names in LEFT_BEHIND.finditer(source.text):
+        found.update(re.findall(r"\w+", names[1]))
+    return found & set(SETTINGS)
+
+
+@lru_cache(maxsize=1)
+def old_roles(source: Source) -> list[int]:
+    return [role.start() for role in FUNCTION_ROLE.finditer(source.text)]
 
 
 def read_value(value: str) -> object:
+    if wrapped := IN_GO.fullmatch(value):
+        value = wrapped[1]
     if number := NUMBER.fullmatch(value):
         return float(number[1])
     if value.lower() in {"true", "false"}:
@@ -230,3 +208,31 @@ def read_value(value: str) -> object:
     if quoted := re.fullmatch(r"([\"'`])([^\"'`]*)\1", value):
         return quoted[2]
     return value if value[:1] in {"{", "["} else UNKNOWN
+
+
+def closest_role(source: Source, messages: Span, roles: list[int]) -> int:
+    """Where the code writes a message with the role `function`: in these messages, or else close to them.
+
+    -1 if it doesn't, or if all of these messages are written out here.
+    """
+    places = [messages]
+    if source.names_in(messages):
+        function = source.functions.around(messages.start)
+        places += [source.functions.parts[function].span] if function >= 0 else []
+        places.append(Span(0, len(source.text)))
+    for start, end in places:
+        nearest = bisect_left(roles, start)
+        if nearest < len(roles) and roles[nearest] < end:
+            return roles[nearest]
+    return -1
+
+
+def started_answer(source: Source, messages: Span) -> int:
+    """Where the code ends a list of messages with one of the assistant, which the model shall go on with."""
+    index = source.at(messages.start)
+    if index < 0 or source.ends[index] != messages.end or not (items := source.items(index)):
+        return -1
+    last = items[-1]
+    role = source.pairs(source.at(last.start)).get("role") if source.at(last.start) >= 0 else None
+    is_one = role and source.text[role.value.start : role.value.end].strip("\"'`") == "assistant"
+    return last.start if is_one or source.text.startswith("anthropic.NewAssistantMessage(", last.start) else -1

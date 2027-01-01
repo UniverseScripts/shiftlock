@@ -6,14 +6,19 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from shiftlock.calls import UNKNOWN, Call, Setting
+from shiftlock.calls import UNKNOWN, Call, Piece, Setting
 from shiftlock.config import FixConfig
 from shiftlock.fix import FORCED_CALL, HARMLESS, KNOWN_REFUSALS, KnownRefusal, describe
 from shiftlock.retirements import replacements
-from shiftlock.scan import Hit, is_for_chat
+from shiftlock.scan import Hit, is_for_chat, squeeze
 
 IN_THE_CODE = {"tools": ("tools", "functions"), FORCED_CALL: ("tool_choice",)}
-FORCES_A_TOOL = re.compile(r"[\"']?type[\"']?\s*:\s*[\"'](?:tool|any)[\"']")
+FORCES_A_TOOL = re.compile(
+    r"\btype[\"']?\s*(?:=>|[:=])\s*[:\"'](?:tool|any)\b"
+    r"|\bToolChoice(?:Tool|Any)(?:Param)?\b|\bOf(?:Tool|Any)\s*:"  # in the libraries for Python, C# and Go
+)
+IN_QUOTES = re.compile(r"([\"'`])([\w./:@+-]+)\1")
+IS_A_KEY = re.compile(r"(?:\w[(\[]|[=!]=)\s*$")  # getenv("MODEL"), settings["model"], size == "small"
 
 
 @dataclass(frozen=True)
@@ -29,15 +34,28 @@ class Refused:
         return dict(vars(self))
 
 
-def refused_settings(calls: Iterable[Call], hits: list[Hit]) -> list[Refused]:
+@dataclass(frozen=True)
+class CallsRead:
+    refused: list[Refused]
+    read: int  # calls whose new model and settings we know
+    open: list[str]  # where the code leaves the model, the host or some settings of a call open
+
+
+def refused_settings(calls: Iterable[Call], hits: list[Hit]) -> CallsRead:
     """One entry for each new model and setting, with every line that sends it."""
+    read, left_open = 0, []
     hits_in: dict[str, list[Hit]] = defaultdict(list)
     for hit in hits:
         hits_in[hit.path].append(hit)
     reasons: dict[tuple[str, str], list[KnownRefusal]] = defaultdict(list)
     places: dict[tuple[str, str], list[str]] = defaultdict(list)
     for call in calls:
-        for model in new_models(call, hits_in[call.path], hits):
+        models = new_models(call, hits_in[call.path], hits)
+        if models is None or (models and call.is_open):
+            left_open.append(f"{call.path}:{call.models[0].line}")
+        else:
+            read += bool(models)
+        for model in models or ():
             for known in KNOWN_REFUSALS:
                 if known.concerns(model) and (sent := sent_setting(call, known)):
                     words, setting = sent
@@ -45,13 +63,16 @@ def refused_settings(calls: Iterable[Call], hits: list[Hit]) -> list[Refused]:
                         reasons[model, words].append(known)
                     if (place := f"{call.path}:{setting.line}") not in places[model, words]:
                         places[model, words].append(place)
-    return [
+    refused = [
         to_refused(model, words, places[model, words], reasons[model, words])
         for model, words in sorted(reasons, key=lambda key: (key[0], KNOWN_REFUSALS.index(reasons[key][0])))
     ]
+    return CallsRead(refused, read, left_open)
 
 
 def to_refused(model: str, words: str, places: list[str], reasons: list[KnownRefusal]) -> Refused:
+    without_it = [known for known in reasons if known.fix and not known.fix.set]
+    reasons = without_it or reasons  # a setting that is no longer sent needs no other step
     fixes = [known.fix for known in reasons if known.fix]
     set_ = {name: value for fix in fixes for name, value in fix.set.items()}
     remove = list(dict.fromkeys(name for fix in fixes for name in fix.remove))
@@ -65,31 +86,42 @@ def to_refused(model: str, words: str, places: list[str], reasons: list[KnownRef
     )
 
 
-def new_models(call: Call, in_file: list[Hit], in_project: list[Hit]) -> list[str]:
-    """What this call will ask for: the replacement of the model in the call, or else of the models in its file.
+def new_models(call: Call, in_file: list[Hit], in_project: list[Hit]) -> list[str] | None:
+    """What this call will ask for: the replacements of its models. An empty list if it asks for somebody else's.
 
-    If the file names none, a model elsewhere in the project counts, but only if there is no other to choose from.
+    If the code doesn't say, a model elsewhere in the file counts, or else in the project, but only if there is no other
+    to choose from. Otherwise None.
     """
-    lines = range(call.model_line, call.model_line + call.model.count("\n") + 1)
-    on_line = [hit for hit in in_file if hit.line in lines]
-    if in_call := [hit for hit in on_line if hit.model in call.model] or on_line:
-        return [model for model in replacements_of(in_call, call.provider) if refuses_something(model)]
-    if re.fullmatch(r"([\"'`])[^\"'`]*\1", call.model):
-        return []  # a model that shiftlock doesn't know
-    models = replacements_of(in_file, call.provider)
-    if not models and len(models := replacements_of(in_project, call.provider)) > 1:
+    named = [hit for piece in call.models for hit in hits_of(piece, in_file)]
+    if ours := replacements_of(named, call.provider):
+        return ours
+    if named or any(names_another_model(piece.text) for piece in call.models):
         return []
-    return [model for model in models if refuses_something(model)]
+    models = replacements_of(in_file, call.provider)
+    if not models and call.provider:
+        models = replacements_of(in_project, call.provider)
+    return models if len(models) == 1 else None
 
 
-def replacements_of(hits: list[Hit], provider: str) -> list[str]:
+def hits_of(piece: Piece, in_file: list[Hit]) -> list[Hit]:
+    """The models that this piece of code names, as a text or as a constant such as ChatModelGPT4oMini."""
+    lines = range(piece.line, piece.line + piece.text.count("\n") + 1)
+    names = [squeeze(name) for name in re.findall(r"[\w.-]+", piece.text)]
+    return [hit for hit in in_file if hit.line in lines and any(name.endswith(squeeze(hit.model)) for name in names)]
+
+
+def names_another_model(text: str) -> bool:
+    """An ID that isn't on our list, such as "llama-3.3-70b"."""
+    return any(
+        not found[2].isupper() and not IS_A_KEY.search(text, 0, found.start()) for found in IN_QUOTES.finditer(text)
+    )
+
+
+def replacements_of(hits: list[Hit], provider: str | None) -> list[str]:
     """The new chat models for these old ones. A current model stays."""
-    old = {hit.model for hit in hits if hit.provider == provider and is_for_chat(hit.model)}
+    ours = {provider} if provider else {"openai", "anthropic"}
+    old = {hit.model for hit in hits if hit.provider in ours and is_for_chat(hit.model)}
     return sorted({next(iter(replacements(model)), model) for model in old})
-
-
-def refuses_something(model: str) -> bool:
-    return any(known.concerns(model) for known in KNOWN_REFUSALS)
 
 
 def sent_setting(call: Call, known: KnownRefusal) -> tuple[str, Setting] | None:
