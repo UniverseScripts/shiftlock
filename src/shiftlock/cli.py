@@ -1,11 +1,14 @@
 import errno
 import io
 import json
+import logging
 import os
 import secrets
 import sys
 import traceback
 from collections import Counter
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import date, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -29,6 +32,7 @@ from shiftlock.mcp import serve_stdio
 from shiftlock.refused import refused_settings
 from shiftlock.report import load_decision
 from shiftlock.retirements import replacements
+from shiftlock.runner import Progress
 from shiftlock.saved_data import read_tables
 from shiftlock.scan import find_models, provider_for, scan_path
 from shiftlock.security import (
@@ -84,6 +88,21 @@ def agreed(question: str, option: str) -> bool:
     except typer.Abort:  # Ctrl+C, or nobody is there, as in a CI job
         say(err=True)
         raise StoppedError(f"nobody answered, so nothing was done. Where nobody can, use {option}.") from None
+
+
+def can_count() -> bool:
+    """A bar that moves is for people who watch. In a log file it is noise, and --verbose reports each call itself."""
+    return sys.stderr.isatty() and not logging.getLogger().isEnabledFor(logging.INFO)
+
+
+@contextmanager
+def counted(calls: int, label: str = "Asking the models") -> Iterator[Progress]:
+    """Counts the calls in the terminal: a run can need minutes, and people stop a program that says nothing."""
+    if not can_count():
+        yield Progress()
+        return
+    with typer.progressbar(length=calls, label=label, show_pos=True, file=sys.stderr) as bar:
+        yield Progress(tell=lambda: bar.update(1))
 
 
 class PersonalData(StrEnum):
@@ -294,8 +313,8 @@ def import_suite(
     left_out = f", {dropped} left out because of emails or phone numbers" if dropped else ""
     say(f"Imported {len(cases)} case(s) to {path} ({len(result.issues)} skipped{left_out}).")
     if copies:
-        name = "copy" if copies == 1 else "copies"
-        say(f"  - {copies} {name} of a request left out: asking the same twice costs more and proves nothing more")
+        noun = "copy" if copies == 1 else "copies"
+        say(f"  - {copies} {noun} of a request left out: asking the same twice costs more and proves nothing more")
     if models:
         named = ", ".join(f"{model} ({count})" for model, count in models.most_common())
         say(f"Models in the file: {named}.")
@@ -305,6 +324,8 @@ def import_suite(
         say(f"  - {len(unreadable)} answer(s) couldn't be read and count as missing. The first: {unreadable[0]}")
     for note in result.notes + untested_settings(cases):
         say(f"  - {note}")
+    if name == "default" and CONFIG_FILE.exists():
+        say("Next: shiftlock run")
 
 
 @app.command()
@@ -333,7 +354,8 @@ def save(
         say("Nothing was sent.")
         raise typer.Exit(ExitCode.STOPPED)
 
-    outcome = ask(plan)
+    with counted(len(plan.calls)) as progress:
+        outcome = ask(plan, progress)
     in_total = plan_to_save(config).saved_answers
     refused = [result.completion for result in outcome.results if is_rejection(result.completion)]
     left = len(plan.calls) + plan.saved_answers - in_total - len(refused)
@@ -379,7 +401,8 @@ def run(
         say("Nothing was sent.")
         raise typer.Exit(ExitCode.STOPPED)
 
-    result = compare(plan)
+    with counted(len(plan.calls)) as progress:
+        result = compare(plan, progress)
     say("")
     say(decision_summary(load_decision(result.run_id)[1]))
     say(f"Report: {result.report}")
