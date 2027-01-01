@@ -12,6 +12,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
+from shiftlock.calls import Call, calls_in, without_comments
 from shiftlock.config import CONFIG_FILE, MAP_FILE
 from shiftlock.files import encoding
 from shiftlock.retirements import final_replacement, find_retirement, last_versions, load_retirements
@@ -55,6 +56,10 @@ DEPENDENCIES = {"node_modules", "vendor", "site-packages", ".tox"}
 BUILD_OUTPUT = {"dist", "build", "target", ".next", ".nuxt", "__pycache__", ".mypy_cache"}
 SKIP_DIRS = DEPENDENCIES | BUILD_OUTPUT | {".git", ".hg", ".shiftlock"}
 MAX_FILE_BYTES = 1_000_000
+OTHER_KINDS = re.compile(
+    r"tts|whisper|transcribe|audio|realtime|live|image|dall-e|sora|moderation|embedding|similarity|search|research"
+    r"|code|computer|davinci|babbage|curie|-ada-|instruct|completions|-pro"
+)
 
 LONGEST_NAME = 80
 AROUND = 100  # letters before and after a name that say what it is
@@ -118,6 +123,8 @@ class Scan:
     skipped: list[str]  # too large, or not readable
     other_types: dict[str, int]  # files that weren't opened, by the end of their name
     hits: list[Hit]
+    in_code: list[Hit]  # the same without comments, to tell which model a call uses
+    calls: list[Call]
 
 
 @dataclass(frozen=True)
@@ -241,6 +248,11 @@ def models_in(lines: list[str], index: int) -> Iterator[tuple[str, str]]:
             yield model, provider_for(model.lower())
 
 
+def is_for_chat(model: str) -> bool:
+    """Can shiftlock test it? Not if it's for speech, pictures or embeddings, or only for OpenAI's other interfaces."""
+    return not OTHER_KINDS.search(model)
+
+
 def scan_text(path: str, text: str) -> list[Hit]:
     lines = text.splitlines()
     return [Hit(path, index + 1, *found) for index in range(len(lines)) for found in models_in(lines, index)]
@@ -283,6 +295,8 @@ def scan_path(root: Path) -> Scan:
     base = root if root.is_dir() else root.parent
     count = env_files = 0
     hits: list[Hit] = []
+    in_code: list[Hit] = []
+    calls: list[Call] = []
     skipped: list[str] = []
     other_types: Counter[str] = Counter()
     for path in project_files(root):
@@ -296,9 +310,13 @@ def scan_path(root: Path) -> Scan:
             skipped.append(path.relative_to(base).as_posix())
         else:
             count += 1
-            hits += scan_text(path.relative_to(base).as_posix(), text)
+            name = path.relative_to(base).as_posix()
+            if found := scan_text(name, text):
+                hits += found
+                in_code += scan_text(name, without_comments(name, text))
+            calls += calls_in(name, text)
     most_first = dict(sorted(other_types.items(), key=lambda item: (-item[1], item[0])))
-    return Scan(count, env_files, skipped, most_first, hits)
+    return Scan(count, env_files, skipped, most_first, hits, in_code, calls)
 
 
 def look_up(model: str, provider: str, places: list[str], today: dt.date, days: int) -> Found:

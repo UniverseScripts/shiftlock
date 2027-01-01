@@ -14,7 +14,7 @@ shiftlock replays your real requests on the current model (baseline) and the rep
 ```bash
 uv tool install shiftlock        # from PyPI, after the first release
 uv tool install .                # or from a clone
-shiftlock scan                   # which AI models your code uses, and when they shut down
+shiftlock scan                   # which AI models your code uses, when they shut down, and what the new ones refuse
 shiftlock init --from gpt-4o     # creates shiftlock.yaml with the old and the new model
 shiftlock import requests.jsonl  # your own requests; nothing leaves your machine
 shiftlock estimate               # calls, tokens and worst-case cost, no API calls
@@ -33,7 +33,7 @@ To try it without your own data, import `examples/support-bot.jsonl` (20 invente
 ## Find your models
 
 `shiftlock scan` reads your code and settings files and sorts every OpenAI, Anthropic and Google model
-it finds:
+it finds. It also names the settings in your calls that the new model refuses:
 
 ```text
 Already shut down (these calls fail):
@@ -47,6 +47,13 @@ Answered by another model, without an error:
 Shutting down within 90 days:
   gpt-4o  2027-01-14 (20 days left)  ->  gpt-6-luna
     app/llm.py:12, config/models.yaml:3
+
+Settings in your calls that gpt-6-luna refuses:
+  max_tokens
+    app/llm.py:14
+  temperature other than 1
+    app/llm.py:13
+  What helps: rename max_tokens to max_completion_tokens, set reasoning_effort=none
 ```
 
 - It makes no API calls. The exit code is `1` if a model needs your attention and `0` if not, so it can
@@ -59,6 +66,10 @@ Shutting down within 90 days:
 - Azure, Bedrock, Vertex, OpenRouter and other hosts set their own dates, so it lists those models without one. It
   knows the host by the model's name (`azure/gpt-4o`), the setting (`AZURE_OPENAI_DEPLOYMENT`) or the call
   (`AzureChatOpenAI(...)`). If your code names the host somewhere else, you see the provider's own date.
+- For the refused settings it reads calls to OpenAI's Chat Completions and Anthropic's Messages, in any language that
+  puts a call's settings in brackets. It knows [these refusals](#retest-with-a-fix). It misses
+  settings that your code adds elsewhere or that a library such as LangChain sends, calls in notebooks, and calls to the
+  Responses API. It leaves out calls to other hosts. Refused settings alone don't change the exit code.
 - It can't see everything. It opens code and settings files and says which other types it left closed, such as
   documents and data. It never opens `.env` files, and it can't know a model name that your code builds while it runs.
 - Finding a model works for all three providers. Testing one works for OpenAI and Anthropic.
@@ -314,8 +325,8 @@ Completions requests on 25 December 2026, one short request per setting and mode
 - With `reasoning_effort: none`, `gpt-6-luna` answers a request with a penalty with HTTP 500. That looks like an
   outage, but it comes back every time until the penalty is gone.
 - OpenAI documents most of this in its [GPT-6 guide](https://developers.openai.com/api/docs/guides/latest-model/gpt-6-astra).
-- Newer Claude models refuse `temperature` and `top_p` if they aren't the default
-  ([release notes](https://platform.claude.com/docs/en/release-notes/overview)).
+- Claude models since 4.7 refuse `temperature`, `top_p` and `top_k` if they aren't the default
+  ([Anthropic's migration guide](https://platform.claude.com/docs/en/api/migration-2026-10-21)).
 - Opus 5.5 and 5.6, Sonnet 5.5 and 5.6, Fable 5.1 and 5.2 and Mythos 5.1 and 5.2 refuse a forced tool call
   (`tool_choice` set to `required` or to one tool), and Claude models since 4.6 refuse a conversation that ends with an
   assistant message ([Anthropic's list of errors](https://platform.claude.com/docs/en/api/errors)). No setting helps, so

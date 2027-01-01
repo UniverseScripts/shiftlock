@@ -8,9 +8,10 @@ from shiftlock.compare import Plan
 from shiftlock.config import MAP_FILE
 from shiftlock.estimate import UNKNOWN_COST
 from shiftlock.health import MIN_RECORDS, WINDOW, Change, Comparison, Kind, full_name
+from shiftlock.refused import Refused, refused_settings
 from shiftlock.report import TITLE_AS_SENT, old_answers, render, title_with_fix
 from shiftlock.retirements import load_retirements
-from shiftlock.scan import Found, Scan, Status
+from shiftlock.scan import Found, Scan, Status, is_for_chat
 from shiftlock.security import API_KEY_VARIABLES, clean
 from shiftlock.verdict import name_some
 
@@ -49,6 +50,8 @@ def scan_summary(result: Scan, models: list[Found], today: date, days: int, plac
             listed = f" (listed as {item.listed_as})" if item.listed_as and item.listed_as != item.model else ""
             lines.append(f"  {item.model}{host}{when}{left}{listed}{instead}")
             lines.append(f"    {shorten(item.places, places_shown)}")
+    refused = refused_settings(result.calls, result.in_code)
+    lines += refused_lines(refused, places_shown)
 
     lines.append("")
     if not models:
@@ -62,14 +65,40 @@ def scan_summary(result: Scan, models: list[Found], today: date, days: int, plac
         lines.append(
             f"Skipped {result.env_files} .env file(s): shiftlock never opens them. Check the model names there."
         )
+    if refused:
+        lines.append(
+            "shiftlock reads only the settings that stand in the call itself. It misses those that your code adds "
+            "elsewhere or that a library such as LangChain sends, and calls whose model or host the code leaves open."
+        )
     checked = min(retirement.checked for retirement in load_retirements().values())
     lines.append(f"Dates are from the providers' own pages, checked on {checked}.")
     if (today - checked).days > LIST_IS_OLD_AFTER_DAYS:
         lines.append("That is a while ago: newer shutdowns may be missing. Update shiftlock.")
-    to_test = next((item for item in models if item.status in ACT_ON and item.provider in API_KEY_VARIABLES), None)
-    if to_test:
-        lines.append(f"Next: shiftlock init --from {to_test.model}")
+    to_test = [item.model for item in models if item.status in ACT_ON and item.provider in API_KEY_VARIABLES]
+    if chat := next((model for model in to_test if is_for_chat(model)), None):
+        lines.append(f"Next: shiftlock init --from {chat}")
     return "\n".join(lines)
+
+
+def refused_lines(refused: list[Refused], places_shown: int) -> list[str]:
+    """New models that refuse the same lines share a heading."""
+    by_model: dict[str, list[Refused]] = {}
+    for item in refused:
+        by_model.setdefault(item.model, []).append(item)
+    models_with: dict[str, list[str]] = {}
+    for model, items in by_model.items():
+        parts = [f"  {item.setting}\n    {shorten(item.places, places_shown)}" for item in items]
+        if fixes := dict.fromkeys(item.fix for item in items if item.fix):
+            parts.append(f"  What helps: {', '.join(fixes)}")
+        parts += dict.fromkeys(f"  No setting makes it accept {item.no_fix}" for item in items if item.no_fix)
+        if sources := dict.fromkeys(item.source for item in items if item.source):
+            parts.append(f"  Documented here: {', '.join(sources)}")
+        models_with.setdefault("\n".join(parts), []).append(model)
+    lines = []
+    for text, models in models_with.items():
+        names = " and ".join(filter(None, [", ".join(models[:-1]), models[-1]]))
+        lines += [f"\nSettings in your calls that {names} refuse{'s' if len(models) == 1 else ''}:", text]
+    return lines
 
 
 def map_summary(checked: CheckedMap) -> str:

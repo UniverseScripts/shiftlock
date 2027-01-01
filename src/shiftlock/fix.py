@@ -32,6 +32,10 @@ class KnownRefusal:
     """The provider's page on this change. None if we only saw it in our own test."""
     dead_end: str = ""
     """What to tell the user if no setting helps."""
+    except_for: tuple[str, ...] = ()
+
+    def concerns(self, model: str) -> bool:
+        return model.startswith(self.models) and not model.startswith(self.except_for)
 
 
 @dataclass(frozen=True)
@@ -84,6 +88,11 @@ CHOOSE_TOOLS_FREELY = (
 START_THEIR_ANSWERS = (
     *("claude-opus-4-6", "claude-opus-4-7", "claude-opus-4-8", "claude-sonnet-4-6"),
     *("claude-haiku-5", "claude-sonnet-5", "claude-opus-5", "claude-fable-5", "claude-mythos"),
+)
+# "Claude 4.7 and later models" take only the defaults: https://platform.claude.com/docs/en/api/migration-2026-10-21
+STILL_TAKE_A_TEMPERATURE = (
+    *("claude-2", "claude-3", "claude-instant", "claude-haiku-4", "claude-sonnet-4"),
+    *("claude-opus-4-0", "claude-opus-4-1", "claude-opus-4-2", "claude-opus-4-5", "claude-opus-4-6"),
 )
 TOOLS_ERROR = "function tools conflict with the (default|requested) 'reasoning_effort'"
 SAMPLING_ERRORS = {
@@ -143,8 +152,15 @@ KNOWN_REFUSALS = (
         for name in HARMLESS
     ),
     *(
-        KnownRefusal(("claude-",), name, f"`{name}` is deprecated for this model", remove(name), CLAUDE_NOTES)
-        for name in ("temperature", "top_p")
+        KnownRefusal(
+            ("claude-",),
+            name,
+            f"`{name}` is deprecated for this model",
+            remove(name),
+            CLAUDE_NOTES,
+            except_for=STILL_TAKE_A_TEMPERATURE,
+        )
+        for name in ("temperature", "top_p", "top_k")
     ),
     KnownRefusal(
         CHOOSE_TOOLS_FREELY,
@@ -180,9 +196,7 @@ def suggest_fix(
     requests whose answer hit the token limit, and a new limit is never below `default_limit`.
     """
     refused = [
-        known
-        for known in KNOWN_REFUSALS
-        if model.startswith(known.models) and any(sends(case, known.setting) for case in cases)
+        known for known in KNOWN_REFUSALS if known.concerns(model) and any(sends(case, known.setting) for case in cases)
     ]
     if not any(re.search(known.error, error, re.IGNORECASE) for known in refused for error in errors):
         refused = []
