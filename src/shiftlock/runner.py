@@ -38,6 +38,7 @@ class Progress:
     done: int = 0
     stop: bool = False
     cut_short: bool = False
+    tell: Callable[[], None] = lambda: None  # called after each call
 
 
 class Budget:
@@ -141,6 +142,7 @@ async def run_suite(
         if completion is None:
             return
         progress.done += 1
+        progress.tell()
         result = case_result(call, completion, config, prices)
         logger.info("case %s sample %d %s: %s", call.case.id, call.sample, call.role.value, completion.outcome.value)
         if is_old and is_shut_down(result):
