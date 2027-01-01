@@ -5,6 +5,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from shiftlock.answers import SENDER, fingerprint, logged_answer
+from shiftlock.command import shiftlock
 from shiftlock.domain import TestCase
 from shiftlock.errors import ConfigError
 from shiftlock.fix import sends
@@ -36,14 +37,14 @@ def save_suite(cases: list[TestCase], name: str) -> Path:
 
 def load_suite(path: Path) -> list[TestCase]:
     if not path.exists():
-        raise ConfigError(f"suite {path} not found. Run `shiftlock import` first.")
+        raise ConfigError(f"suite {path} not found. Run `{shiftlock('import')}` first.")
     try:
         lines = path.read_text(encoding="utf-8").split("\n")
         cases = [TestCase.model_validate_json(line) for line in lines if line.strip()]
     except (UnicodeDecodeError, ValidationError):
-        raise ConfigError(f"suite {path} is damaged. Run `shiftlock import` again.") from None
+        raise ConfigError(f"suite {path} is damaged. Run `{shiftlock('import')}` again.") from None
     if not cases:
-        raise ConfigError(f"suite {path} is empty. Run `shiftlock import` again.")
+        raise ConfigError(f"suite {path} is empty. Run `{shiftlock('import')}` again.")
     return cases
 
 

@@ -4,6 +4,7 @@ from datetime import date
 from typing import Any
 
 from shiftlock.ai_map import CheckedMap, OnError, Step
+from shiftlock.command import shiftlock
 from shiftlock.compare import Plan
 from shiftlock.config import MAP_FILE
 from shiftlock.estimate import UNKNOWN_COST
@@ -73,7 +74,7 @@ def scan_summary(result: Scan, models: list[Found], today: date, days: int, plac
         lines.append("That is a while ago: newer shutdowns may be missing. Update shiftlock.")
     to_test = [item.model for item in models if item.status in ACT_ON and item.provider in API_KEY_VARIABLES]
     if chat := next((model for model in to_test if is_for_chat(model)), None):
-        lines.append(f"Next: shiftlock init --from {chat}")
+        lines.append(f"Next: {shiftlock('init')} --from {chat}")
     return "\n".join(lines)
 
 
@@ -287,7 +288,7 @@ def health_summary(comparisons: list[Comparison], models: list[str], left_out: l
         if not chosen:
             lines.append(
                 "If your model doesn't write that field, name the ones it writes with --field, or let your coding "
-                "assistant map them: shiftlock map"
+                f"assistant map them: {shiftlock('map')}"
             )
     else:
         lines.append(

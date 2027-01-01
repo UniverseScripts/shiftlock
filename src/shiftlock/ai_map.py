@@ -13,6 +13,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from shiftlock.command import shiftlock
 from shiftlock.config import MAP_FILE, load_yaml
 from shiftlock.scan import ENV_EXAMPLES, Found, Hit, find_models, provider_for, scan_path
 from shiftlock.security import clean
@@ -67,7 +68,8 @@ steps:
 - Leave out tests, examples and code that nothing calls. More than 8 steps? Map the 8 whose answers matter most.
 - Don't change the code.
 
-Then run `shiftlock map`, or the tool check_ai_map, and correct every line that it refuses."""
+"""
+HOW_TO += f"Then run `{shiftlock('map')}`, or the tool check_ai_map, and correct every line that it refuses."
 
 
 class Part(BaseModel):

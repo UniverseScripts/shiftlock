@@ -2,6 +2,7 @@
 
 from collections.abc import Collection
 
+from shiftlock.command import shiftlock
 from shiftlock.errors import ExitCode
 from shiftlock.github import LastRun, is_quiet
 from shiftlock.joblog import LogReport, State
@@ -13,14 +14,14 @@ from shiftlock.summary import shorten
 
 MOST_URGENT_FIRST = [State.REFUSED, State.UNCLEAR, State.NO_KEY, State.SILENT, State.ANSWERED]
 MEANING = {
-    Cause.SETTING: "The model doesn't take this setting. To find it in your code: shiftlock scan",
+    Cause.SETTING: f"The model doesn't take this setting. To find it in your code: {shiftlock('scan')}",
     Cause.KEY: "The provider got no key that it accepts, or the key may not do this",
     Cause.CREDIT: "The account has no credits left, or a limit of it is reached",
     Cause.LIBRARY: "Your version of the library no longer has this call. Update the code, or install the old version",
     Cause.REQUEST: "shiftlock doesn't know this reason. Look it up in the log",
 }
 NO_REASON = "The log doesn't say why. Let your app print the whole error, which names the reason"
-COMPARE = "Let your app print its errors, or compare what it saves: shiftlock health DATA"
+COMPARE = f"Let your app print its errors, or compare what it saves: {shiftlock('health')} DATA"
 SWITCHED_OFF = (
     "GitHub has switched this workflow off since then, as it does if nothing happens in a repository for 60 days"
 )
@@ -152,7 +153,9 @@ def refused_calls(report: LogReport, is_text: bool) -> list[str]:
 
 def about(model: str | None) -> str:
     if not model:
-        return "What the app asks for isn't there. To see the models in your code and when they end: shiftlock scan"
+        return (
+            f"What the app asks for isn't there. To see the models in your code and when they end: {shiftlock('scan')}"
+        )
     listed = find_retirement(model)
     if not listed:
         return "It isn't in shiftlock's list of shutdowns. Is the name right, and may your account use it?"
@@ -194,5 +197,5 @@ def next_steps(reports: list[LogReport]) -> list[str]:
         if (listed := find_retirement(model)) and is_shut_down(listed)
         if listed.provider in API_KEY_VARIABLES and is_for_chat(model)
     ]
-    steps = [f"Next: shiftlock init --from {to_test[0]}"] if to_test else []
+    steps = [f"Next: {shiftlock('init')} --from {to_test[0]}"] if to_test else []
     return steps + ([COMPARE] if any(report.state is State.SILENT for report in reports) else [])

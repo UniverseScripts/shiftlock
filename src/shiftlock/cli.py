@@ -21,6 +21,7 @@ import typer
 from shiftlock.ai_map import HOW_TO, check_map, load_map
 from shiftlock.answers import ANSWERS, is_answer, logged_answer, stand_ins
 from shiftlock.assistant import assistant_server
+from shiftlock.command import shiftlock
 from shiftlock.compare import ask, compare, make_plan, plan_to_save
 from shiftlock.config import CONFIG_FILE, MAP_FILE, TEMPLATE, load_config
 from shiftlock.domain import Decision, is_rejection
@@ -287,7 +288,7 @@ def init(
         say(f"Created {CONFIG_FILE}: {old} -> {new}")
         for other in others:
             say(f"The provider also names {other}. To test that one, make it the candidate in {CONFIG_FILE}.")
-        say("Next: shiftlock import <your logged requests>.jsonl")
+        say(f"Next: {shiftlock('import')} <your logged requests>.jsonl")
     else:
         missing = " and ".join(side for side, model in (("baseline", old), ("candidate", new)) if not model)
         say(f"Created {CONFIG_FILE}. Set the {missing} model ID next.")
@@ -347,7 +348,7 @@ def import_suite(
     for note in result.notes + untested_settings(cases):
         say(f"  - {note}")
     if name == "default" and CONFIG_FILE.exists():
-        say("Next: shiftlock run")
+        say(f"Next: {shiftlock('run')}")
 
 
 @app.command()
