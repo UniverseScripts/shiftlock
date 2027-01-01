@@ -1,35 +1,64 @@
 # shiftlock
 
-Find out whether your own prompts, tool calls and JSON outputs still work before you switch LLM
-models: a forced deprecation, a version bump or a provider change.
+Check your app before you switch AI models. shiftlock finds the models in your code and the day each one ends, sends your
+own requests to the old and the new model, and gives one of four verdicts: **go**, **conditional**, **no-go** or
+**inconclusive**. An HTML report shows every case that got worse.
 
-shiftlock replays your real requests on the current model (baseline) and the replacement
-(candidate), runs deterministic checks, and returns one of four verdicts: **go**, **conditional**,
-**no-go** or **inconclusive**. It also writes an HTML report showing every case that got worse.
+OpenAI [switches off](https://developers.openai.com/api/docs/deprecations) `gpt-4o` and `gpt-4.1` on 14 January 2027. In
+[our recorded test](https://github.com/UniverseScripts/shiftlock/blob/7c86e63e15a6823b091af6e60e0eb6241277655b/recordings/gpt-4.1-run.json),
+the replacement `gpt-6-luna` refused 15 of 20 requests that `gpt-4.1` had answered. We wrote those requests ourselves, so
+try it with yours.
 
-> Status: early alpha (v0.1). It supports OpenAI and Anthropic, and imports OpenAI-style JSONL.
+> Early version (0.1). It finds models of OpenAI, Anthropic and Google, and compares those of OpenAI and Anthropic.
 
-## Quick start
+## Try it in a minute, without a key
+
+With [uv](https://docs.astral.sh/uv/), there is nothing to install:
 
 ```bash
-uv tool install shiftlock        # from PyPI, after the first release
-uv tool install .                # or from a clone
-shiftlock scan                   # which AI models your code uses, when they shut down, and what the new ones refuse
+uvx shiftlock scan                    # your project: which AI models end when, and what the new ones refuse
+uvx shiftlock health --github me/app  # your GitHub Actions: is the AI refused while the job says "success"?
+```
+
+Both only read. `health --github` needs GitHub's own program [gh](https://cli.github.com). This is what `scan` says about a
+small demo project:
+
+```text
+Shutting down within 90 days:
+  gpt-4.1  2027-01-14 (13 days left)  ->  gpt-6-luna
+    .env.example:3, app.py:6, config/models.yaml:2, config/models.yaml:3, web/summarize.ts:8
+  gpt-4o-mini  2027-01-14 (13 days left)  ->  gpt-6-luna
+    config/models.yaml:4
+
+Settings in your calls that gpt-6-luna refuses:
+  max_tokens
+    web/summarize.ts:9
+  temperature other than 1
+    app.py:12
+  What helps: rename max_tokens to max_completion_tokens, set reasoning_effort=none
+```
+
+## Check a switch
+
+```bash
+uv tool install shiftlock        # or: pip install shiftlock (Python 3.12 or newer)
 shiftlock init --from gpt-4o     # creates shiftlock.yaml with the old and the new model
 shiftlock import requests.jsonl  # your own requests; nothing leaves your machine
 shiftlock estimate               # calls, tokens and worst-case cost, no API calls
-export ANTHROPIC_API_KEY=...     # and/or OPENAI_API_KEY
-export ANTHROPIC_WORKSPACE_ID=...  # only if your key isn't scoped to a workspace
+export OPENAI_API_KEY=...        # and/or ANTHROPIC_API_KEY
 shiftlock run                    # asks before spending, then prints the verdict
-shiftlock report                 # show the latest verdict again
-shiftlock save                   # no time to test yet? keep the old model's answers before it is gone
-shiftlock map                    # what depends on each model; your coding assistant draws it
-shiftlock health --github me/app # the model is gone already? find out if your jobs hide that the AI is refused
-shiftlock health data/           # or if your app broke without an error: compares what it saved
 ```
 
-To try it without your own data, import `examples/support-bot.jsonl` (20 invented requests to a support bot) or
-`examples/sample.jsonl` (four).
+If your Anthropic key isn't scoped to a workspace, set `ANTHROPIC_WORKSPACE_ID` as well. To try it without your own data,
+import [20 invented requests to a support bot](https://github.com/UniverseScripts/shiftlock/blob/main/examples/support-bot.jsonl).
+
+| More commands | What they do |
+|---|---|
+| `shiftlock report` | Shows the latest verdict again |
+| `shiftlock save` | No time to test yet? Keeps the old model's answers before it is gone |
+| `shiftlock map` | Shows what depends on each model. Your coding assistant draws it, shiftlock checks it |
+| `shiftlock health DATA` | Did your app break without an error? Compares what it saved before and after the switch |
+| `shiftlock mcp` | Lets Claude Code, Codex or ChatGPT run the checks |
 
 ## Find your models
 
@@ -71,7 +100,7 @@ The code leaves the model, the host or some settings of 1 call open: app/llm.py:
   (`AzureChatOpenAI(...)`). If your code names the host somewhere else, you see the provider's own date.
 - For the refused settings it reads calls to OpenAI's Chat Completions and Anthropic's Messages: plain web requests, and
   calls through their libraries for Python, JavaScript, Go, PHP and Ruby. It follows the names in a file, such as
-  `**SETTINGS`, but runs nothing. It knows [these refusals](#retest-with-a-fix), which alone don't change the exit code.
+  `**SETTINGS`, but runs nothing. It knows [these refusals](https://github.com/UniverseScripts/shiftlock#retest-with-a-fix), which alone don't change the exit code.
 - Calls to other hosts are left out. If the code leaves the host, the model or a setting open, for example because it
   comes from another file, shiftlock says which call that is. It can't read the libraries for Java and C#, others such
   as LangChain, notebooks, and calls to the Responses API.
@@ -190,7 +219,7 @@ A comparison needs the old model's answers, and after its shutdown nobody can as
   run calls only the new model, so it also costs less.
 - **`shiftlock save` asks only the old model.** Use it when the shutdown is close and you can't test yet.
 - **Keep that folder.** Git ignores it, because it holds your data, and after the shutdown it can't be made again.
-- **No saved answers?** Then shiftlock takes them from your log (see [Input](#input)).
+- **No saved answers?** Then shiftlock takes them from your log (see [Input](https://github.com/UniverseScripts/shiftlock#input)).
 - **No old answer at all?** The format and your own rules are still checked, so a broken request is still a
   **no-go**. But the verdict is **conditional** at best, because there is nothing to compare with.
 
@@ -267,7 +296,7 @@ If your model doesn't write that field, name the ones it writes with --field, or
 - **The day** comes from the models in your code and in `shiftlock.yaml` that have been shut down. You can also name the
   old model (`--model gpt-5-mini`) or the day of any other change (`--since 2026-12-11`). For a model on another host, such
   as Azure, name the day: these hosts set their own dates.
-- **The fields:** if the folder has a [map](#see-what-depends-on-a-model), only the fields on it are compared. You can also
+- **The fields:** if the folder has a [map](https://github.com/UniverseScripts/shiftlock#see-what-depends-on-a-model), only the fields on it are compared. You can also
   name them, such as `--field category --field summary`. The name of a list or an object stands for every field in it.
   If you name nothing, every field is compared, and one that has nothing to do with your model can cause a false alarm. In
   a field that holds dates, only missing ones are noticed.
@@ -438,7 +467,7 @@ You use your own keys, so every run spends credit on your provider account.
 ## Privacy
 
 There is no telemetry. Keys are read only from environment variables and are redacted from all
-output. `shiftlock health --github` asks GitHub through your own `gh`. See [SECURITY.md](SECURITY.md).
+output. `shiftlock health --github` asks GitHub through your own `gh`. See [SECURITY.md](https://github.com/UniverseScripts/shiftlock/blob/main/SECURITY.md).
 
 ## Development
 

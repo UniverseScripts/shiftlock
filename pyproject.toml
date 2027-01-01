@@ -28,6 +28,10 @@ dependencies = [
     "typer>=0.27.2",
 ]
 
+[project.urls]
+Repository = "https://github.com/UniverseScripts/shiftlock"
+Issues = "https://github.com/UniverseScripts/shiftlock/issues"
+
 [project.scripts]
 shiftlock = "shiftlock.cli:main"
 
