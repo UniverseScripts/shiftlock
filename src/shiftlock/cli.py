@@ -3,7 +3,9 @@ import io
 import json
 import logging
 import os
+import re
 import secrets
+import shutil
 import sys
 import traceback
 from collections import Counter
@@ -77,9 +79,28 @@ ConfigOption = Annotated[
 ]
 
 
+def wrapped(line: str, width: int) -> str:
+    """Ends each row between two words, because a terminal ends it in the middle of one. `Code` stays in one piece."""
+    if len(line) <= width:
+        return line
+    indent = " " * (len(line) - len(line.lstrip(" -")))
+    rows = [""]
+    for piece in re.findall(r"\s*(?:`[^`]*`\S*|\S+)", line):
+        fits = len(indent + piece.strip()) <= width
+        for part in [piece] if fits else re.findall(r"\s*\S+", piece):
+            if rows[-1].strip(" -") and len(rows[-1] + part) > width:
+                rows.append(indent + part.lstrip())
+            else:
+                rows[-1] += part
+    return "\n".join(rows)
+
+
 def say(text: str = "", err: bool = False) -> None:
     """Names, paths and error texts come from files and providers, so they must not steer the terminal."""
-    typer.echo(clean_lines(text), err=err)
+    lines = clean_lines(text).split("\n")
+    if (sys.stderr if err else sys.stdout).isatty():
+        lines = [wrapped(line, shutil.get_terminal_size().columns - 1) for line in lines]
+    typer.echo("\n".join(lines), err=err)
 
 
 def agreed(question: str, option: str) -> bool:
@@ -154,7 +175,8 @@ def scan(
 def map_steps() -> None:
     """Show what depends on your AI models. Your coding assistant writes the map; this checks it against the code."""
     if not MAP_FILE.exists():
-        say(f"There is no {MAP_FILE} here yet. Give your coding assistant these instructions:\n\n{HOW_TO}")
+        say(f"There is no {MAP_FILE} here yet. Give your coding assistant these instructions:\n")
+        typer.echo(HOW_TO)  # not with say(): it holds code, whose lines must stay as they are
         raise typer.Exit(ExitCode.INCONCLUSIVE)
     checked = check_map(load_map(), Path())
     say(map_summary(checked))
