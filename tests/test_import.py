@@ -258,3 +258,11 @@ def test_copies_with_another_expected_call_stay(workspace: Path) -> None:
     ]
     write_log([{"messages": [question, call], "tools": [LOOKUP_TOOL]} for call in calls])
     assert "Imported 2 case(s)" in invoke("import", "log.jsonl").output
+
+
+def test_import_says_what_to_do_next(workspace: Path) -> None:
+    write_log([line("a", "Order 1?"), line("b", "Order 1?"), line("c", "Order 2?")])
+    assert "Next:" not in invoke("import", "log.jsonl").output, "there is no shiftlock.yaml yet, so a run can't work"
+    invoke("init")
+    assert invoke("import", "log.jsonl").output.endswith("Next: shiftlock run\n")
+    assert "Next:" not in invoke("import", "log.jsonl", "--name", "other").output, "a run reads the default suite"

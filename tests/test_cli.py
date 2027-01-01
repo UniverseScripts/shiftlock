@@ -1,6 +1,9 @@
+import io
 import json
 import os
 import sys
+from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -400,3 +403,43 @@ def test_wrong_answer_with_the_fix_is_stored_and_shown_under_the_fix(
     assert "BROKEN-BY-THE-FIX" in with_fix
     scores = [json.loads(line) for line in (run_directory / "scores.jsonl").read_text(encoding="utf-8").splitlines()]
     assert {score["role"] for score in scores if not score["passed"]} == {"candidate_with_fix"}
+
+
+class Terminal(io.StringIO):
+    def isatty(self) -> bool:
+        return True
+
+
+def in_a_terminal(monkeypatch: pytest.MonkeyPatch, command: Callable[..., None]) -> str:
+    monkeypatch.setattr(sys, "stderr", terminal := Terminal())
+    with suppress(typer.Exit):
+        command(yes=True)
+    return terminal.getvalue()
+
+
+def test_a_run_counts_its_calls_in_the_terminal(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A run can need minutes, and people stop a program that says nothing."""
+    prepare(workspace, monkeypatch)
+    seen = in_a_terminal(monkeypatch, cli.run)
+    assert all(f"  {done}/24" in seen for done in (1, 12, 24))
+
+
+def test_saving_counts_its_calls_too(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    prepare(workspace, monkeypatch)
+    assert "  12/12" in in_a_terminal(monkeypatch, cli.save)
+
+
+def test_a_log_file_gets_no_moving_bar(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    prepare(workspace, monkeypatch)
+    output = runner.invoke(cli.app, ["run", "--yes"]).output
+    assert "\r" not in output and "/24" not in output
+
+
+def test_verbose_reports_each_call_itself(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    prepare(workspace, monkeypatch)
+    cli.options(verbose=True)
+    try:
+        seen = in_a_terminal(monkeypatch, cli.run)
+    finally:
+        cli.options()
+    assert "/24" not in seen
