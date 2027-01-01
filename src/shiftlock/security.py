@@ -14,6 +14,8 @@ API_KEY_VARIABLES = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY
 SECRET_PATTERNS = [
     re.compile(r"sk-[A-Za-z0-9_\-]{8,}"),
     re.compile(r"AIza[0-9A-Za-z_\-]{20,}"),
+    re.compile(r"\b(?:gsk_|xai-|hf_|pplx-|gh[pousr]_)[A-Za-z0-9]{16,}"),
+    re.compile(r"\b(?:AQ\.|nvapi-)[A-Za-z0-9_\-]{16,}"),
     re.compile(r"(?i)bearer\s+[A-Za-z0-9._\-]+"),
     re.compile(r"(?i)(x-api-key|api[_-]?key)(['\"]?\s*[:=]\s*['\"]?)[A-Za-z0-9._\-]+"),
 ]

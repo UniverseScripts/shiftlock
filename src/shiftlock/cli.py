@@ -24,7 +24,7 @@ from shiftlock.github import last_runs
 from shiftlock.health import compare_records, days_of_change, field_names, is_wanted
 from shiftlock.importers.openai_jsonl import import_openai_jsonl
 from shiftlock.joblog import is_pack, read_log
-from shiftlock.log_summary import log_summary, logs_exit_code, runs_summary
+from shiftlock.log_summary import log_summary, logs_exit_code, runs_exit_code, runs_summary
 from shiftlock.mcp import serve_stdio
 from shiftlock.refused import refused_settings
 from shiftlock.report import load_decision
@@ -216,7 +216,7 @@ def health_of_jobs(log: Path | None, repository: str | None) -> None:
     say(f"Reading the last runs of {repository} on GitHub. This can take half a minute.", err=True)
     runs = last_runs(repository or "")
     say(runs_summary(runs))
-    raise typer.Exit(logs_exit_code({item.report.state if item.report else None for item in runs}))
+    raise typer.Exit(runs_exit_code(runs))
 
 
 @app.command()

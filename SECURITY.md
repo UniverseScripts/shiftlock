@@ -24,8 +24,8 @@ on this repository. Do not open a public issue.
 - **Your app's saved data**, which `shiftlock health` compares, is only read. Nothing is sent or stored; short values
   from it appear in the terminal.
 - **The logs of your jobs,** which `shiftlock health --log` and `--github` read, are not stored. Only error messages that
-  shiftlock knows appear in the terminal, never the rest of a line. For `--github`, shiftlock runs GitHub's own program
-  `gh api`, only to read, and never sees your login.
+  shiftlock knows and the names of the variables for your keys appear in the terminal, never a key or the rest of a line.
+  For `--github`, shiftlock runs GitHub's own program `gh api`, only to read, and never sees your login.
 - **The map of your AI steps** (`shiftlock-map.yaml`) is written by the coding assistant that you choose. `shiftlock map`
   only reads your code to check it. It refuses files outside the project folder and never opens `.env` files.
 - **Import** flags cases that look like they contain emails or phone numbers and asks before

@@ -205,18 +205,18 @@ log of your job or in what your app saved. It calls no model.
 ### What the log says
 
 Many apps catch the error, print it and go on, so the job ends as successful and nobody reads its log. `--github` reads
-the last run of each of your GitHub Actions workflows. This example is invented:
+the newest runs of each of your GitHub Actions workflows. This example is invented:
 
 ```text
 $ shiftlock health --github me/app
 Digest: the AI is refused
   "The model `gpt-4-turbo` has been deprecated" (2 times)
     Shut down on 2026-10-23. The provider names gpt-5.6-sol
-  Refused since 2026-10-23. The run before, on 2026-10-22, had no refusal
-  GitHub shows the last run as successful: 2026-12-31, https://github.com/me/app/actions/runs/3
+  Refused since 2026-10-23. The 5 runs before, up to 2026-10-22, had no refusal
+  GitHub shows the run of 2026-12-31 as successful: https://github.com/me/app/actions/runs/3
 
 Weekly report: the log doesn't say whether the AI answered. The job has a key for it (GEMINI_API_KEY)
-  GitHub shows the last run as successful: 2026-12-28, https://github.com/me/app/actions/runs/2
+  GitHub shows the run of 2026-12-28 as successful: https://github.com/me/app/actions/runs/2
 
 No sign of an AI in the last run: Tests, Lint
 
@@ -226,13 +226,17 @@ Let a job fail when its AI is refused. Then GitHub shows it as failed
 ```
 
 - **`--github OWNER/REPOSITORY`** needs GitHub's own program [`gh`](https://cli.github.com) and your login there, which
-  shiftlock never sees. It only reads, and only runs on the default branch. GitHub deletes old logs, by default
+  shiftlock never sees. It only reads. GitHub deletes old logs, by default
   [after 90 days](https://docs.github.com/en/organizations/managing-organization-settings/configuring-the-retention-period-for-github-actions-artifacts-and-logs-in-your-organization).
+- **Which runs:** the newest one of each kind, such as a schedule, a push or a pull request, until one shows how the call
+  to the AI ended. The default branch comes first. Runs that GitHub starts
+  [without your keys](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-on-actions),
+  for a fork or for Dependabot, don't count.
 - **`--log FILE`** reads the log of one run from anywhere: a text file, or the zip that GitHub lets you download.
 - **What counts as refused:** the words with which OpenAI, Anthropic, Google and some others turn down a model, a setting
   or a key, or say that there are no credits left. A provider that is only busy doesn't count.
 - **Nothing else of the log is repeated,** because a log can hold anything. You see only the words that shiftlock knows,
-  the name of the model or setting, and the line.
+  the name of the model or setting, the names of the variables for your keys (never a key) and the number of the line.
 - **Exit code:** 1 if the AI is refused, 0 if it answered and no call was refused, and 3 if nobody can tell, for example
   because your app prints no errors.
 
