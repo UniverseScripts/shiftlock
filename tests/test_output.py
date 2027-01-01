@@ -9,8 +9,10 @@ import sys
 from pathlib import Path
 
 import pytest
+import typer
 
 from shiftlock import cli
+from shiftlock.ai_map import HOW_TO
 from shiftlock.errors import ExitCode
 from shiftlock.mcp import Server, Tool, serve_stdio
 from shiftlock.security import clean, configure_logging
@@ -129,6 +131,62 @@ def test_an_error_text_from_a_provider_can_not_steer_the_terminal(
     run_main(monkeypatch, "save", "--yes")
     printed = "".join(capsys.readouterr())
     assert "wrong setting" in printed and not any(character in printed for character in "\r\x1b"), repr(printed)
+
+
+class Terminal(io.StringIO):
+    def isatty(self) -> bool:
+        return True
+
+
+def in_a_terminal(monkeypatch: pytest.MonkeyPatch, text: str, columns: int = 44) -> list[str]:
+    monkeypatch.setenv("COLUMNS", str(columns))
+    monkeypatch.setattr(sys, "stdout", terminal := Terminal())
+    cli.say(text)
+    return terminal.getvalue().removesuffix("\n").split("\n")
+
+
+LINK = "https://developers.openai.com/api/docs/guides/latest-model"
+REASON = f"  - documented fix to try: add `fix: {{remove: [max_tokens]}}` to shiftlock.yaml and run again ({LINK})"
+
+
+def test_a_terminal_gets_lines_that_end_between_two_words(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Left alone, a terminal ends the line in the middle of a word: "add a rule for t|hem"."""
+    lines = in_a_terminal(monkeypatch, REASON)
+    assert " ".join(lines).split() == REASON.split()
+    assert [line for line in lines if len(line) >= 44] == [f"    ({LINK})"]  # a link only works in one piece
+    assert lines[0].startswith("  - documented") and all(line.startswith("    ") for line in lines[1:])
+
+
+def test_code_stays_in_one_piece_where_it_fits(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert any("`fix: {remove: [max_tokens]}`" in line for line in in_a_terminal(monkeypatch, REASON))
+    narrow = in_a_terminal(monkeypatch, REASON, columns=24)
+    assert " ".join(narrow).split() == REASON.split()
+    assert [line for line in narrow if len(line) >= 24] == [f"    ({LINK})"]
+
+
+def test_a_bullet_is_never_left_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert in_a_terminal(monkeypatch, f"  - {LINK} works") == [f"  - {LINK}", "    works"]
+
+
+def test_what_fits_stays_as_it_is(monkeypatch: pytest.MonkeyPatch) -> None:
+    text = "gpt-4o  2027-01-14 (13 days left)\n\n    app.py:1"
+    assert in_a_terminal(monkeypatch, text) == text.split("\n")
+
+
+def test_a_file_gets_whole_lines(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """A program that searches the output for a sentence must find it."""
+    monkeypatch.setenv("COLUMNS", "44")
+    cli.say(REASON)
+    assert capsys.readouterr().out == REASON + "\n"
+
+
+def test_instructions_to_copy_keep_their_lines(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("COLUMNS", "44")
+    monkeypatch.setattr(sys, "stdout", terminal := Terminal())
+    with pytest.raises(typer.Exit):
+        cli.map_steps()
+    assert HOW_TO in terminal.getvalue()
 
 
 def test_spaces_of_other_scripts_stay_spaces() -> None:
