@@ -5,6 +5,7 @@ from typing import Any, Literal, Self
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from shiftlock.command import shiftlock
 from shiftlock.domain import Role
 from shiftlock.errors import ConfigError
 from shiftlock.importers.openai_jsonl import UNREPLAYABLE
@@ -136,7 +137,7 @@ checks: []
 
 def load_config(path: Path = CONFIG_FILE) -> Config:
     if not path.exists():
-        raise ConfigError(f"{path} not found. Run `shiftlock init` first.")
+        raise ConfigError(f"{path} not found. Run `{shiftlock('init')}` first.")
     return load_yaml(path, Config)
 
 

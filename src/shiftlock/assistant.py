@@ -9,6 +9,7 @@ from pathlib import Path
 from threading import Lock, Thread
 
 from shiftlock.ai_map import HOW_TO, check_map, load_map
+from shiftlock.command import shiftlock
 from shiftlock.compare import Plan, compare, make_plan
 from shiftlock.config import CONFIG_FILE, MAP_FILE, load_config
 from shiftlock.errors import ConfigError, MissingKeyError
@@ -33,8 +34,8 @@ INSTRUCTIONS = (
 )
 SETUP = (
     "This project isn't set up for a check yet: {folder} has no shiftlock.yaml. In a terminal, in that folder:\n"
-    "  1. shiftlock init --from <current model>\n"
-    "  2. shiftlock import <requests.jsonl>, a file of logged requests in OpenAI's Batch or fine-tuning format"
+    f"  1. {shiftlock('init')} --from <current model>\n"
+    f"  2. {shiftlock('import')} <requests.jsonl>, a file of logged requests in OpenAI's Batch or fine-tuning format"
 )
 
 
