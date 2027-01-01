@@ -169,7 +169,8 @@ class Assistant:
                 "Find retiring AI models",
                 "Search this project's code for AI model names and show which ones are shut down, soon to be shut down "
                 "or quietly answered by another model, with the date, the provider's replacement and every place in "
-                "the code. Free, works offline.",
+                "the code. Also names settings in the calls that the new model refuses, and what helps. Free, works "
+                "offline.",
                 self.find_retiring_models,
                 {"days": {"type": "integer", "minimum": 1, "maximum": 730, "description": "Days ahead. Default 90."}},
             ),

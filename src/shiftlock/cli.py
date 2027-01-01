@@ -23,6 +23,7 @@ from shiftlock.errors import ConfigError, ExitCode, ShiftlockError, StoppedError
 from shiftlock.health import compare_records, days_of_change, field_names, is_wanted
 from shiftlock.importers.openai_jsonl import import_openai_jsonl
 from shiftlock.mcp import serve_stdio
+from shiftlock.refused import refused_settings
 from shiftlock.report import load_decision
 from shiftlock.retirements import replacements
 from shiftlock.saved_data import read_tables
@@ -104,11 +105,12 @@ def scan(
     days: Annotated[int, typer.Option(min=1, help="How far ahead to look for shutdowns.")] = 90,
     as_json: Annotated[bool, typer.Option("--json", help="Print one JSON report instead.")] = False,
 ) -> None:
-    """Find the AI models in your code and their shutdown dates. Makes no API calls."""
+    """Find the AI models in your code, their shutdown dates and settings that the new model refuses. No API calls."""
     today = date.today()
     result = scan_path(path)
     models = find_models(result.hits, today, days)
     if as_json:
+        calls = refused_settings(result.calls, result.in_code)
         report = {
             "today": today.isoformat(),
             "days": days,
@@ -117,6 +119,8 @@ def scan(
             "skipped": result.skipped,
             "other_types": result.other_types,
             "models": [item.to_json() for item in models],
+            "refused_settings": [item.to_json() for item in calls.refused],
+            "calls": {"read": calls.read, "open": calls.open},
         }
         typer.echo(json.dumps(report, indent=2))
     else:

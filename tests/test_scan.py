@@ -280,6 +280,20 @@ def test_scan_command_reports_places_and_fails_the_build(workspace: Path) -> Non
     assert "Next: shiftlock init --from gpt-4-turbo" in result.output
 
 
+@pytest.mark.parametrize(
+    ("code", "next_step"),
+    [
+        ('VOICE = "gpt-4o-mini-tts"\nMODEL = "gpt-4o"\n', "Next: shiftlock init --from gpt-4o\n"),
+        ('OLD = "text-embedding-3-small"\nEARS = "whisper-1"\nPEN = "dall-e-3"\nVOICE = "gpt-4o-mini-tts"\n', ""),
+    ],
+)
+def test_scan_suggests_only_a_test_that_shiftlock_can_run(workspace: Path, code: str, next_step: str) -> None:
+    """It tests chat models, not speech or pictures."""
+    (workspace / "app.py").write_text(code, encoding="utf-8")
+    output = runner.invoke(cli.app, ["scan"]).output
+    assert "gpt-4o-mini-tts" in output and output.endswith(next_step) and ("Next:" in output) == bool(next_step)
+
+
 def test_scan_command_passes_when_nothing_ends_soon(workspace: Path) -> None:
     (workspace / "app.py").write_text('MODEL = "claude-haiku-5-5"\n', encoding="utf-8")
     result = runner.invoke(cli.app, ["scan"])
