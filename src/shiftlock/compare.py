@@ -39,6 +39,7 @@ from shiftlock.retirements import has_ended
 from shiftlock.runner import Progress, RunOutcome, case_result, run_suite
 from shiftlock.suite import load_suite, untested_settings
 from shiftlock.verdict import candidate_errors, cut_off_by_candidate, decide, name_some
+from shiftlock.words import part
 
 NO_ANSWER = Completion(api="none", latency_ms=0, outcome=Outcome.MISSING)
 NOT_SENT = "not sent: "
@@ -227,19 +228,19 @@ def left_out(
     if others:
         names = ", ".join(sorted({case.logged_models[0] for case in others}))
         notes.append(
-            f"{len(others)} of {len(cases)} request(s) went to another model in your log: {names}, not "
+            f"{part(len(others), len(cases), 'request')} went to another model in your log: {names}, not "
             f"{config.baseline.model}"
         )
     if unread := unread_answers(results, check_results, Role.CANDIDATE):
         notes.append(
-            f"not compared: the wording of {len(unread)} of {len(cases)} answer(s). "
+            f"not compared: the wording of {part(len(unread), len(cases), 'answer')}. "
             "Read them in the report, or add a rule for them"
         )
     if unreadable := {check.case_id: check.detail for check in check_results if check.check == SCHEMA_READABLE}:
         names, example = name_some(sorted(unreadable)), next(iter(unreadable.values()))
         notes.append(
-            f"not tested: the JSON schema of {len(unreadable)} of {len(cases)} request(s) ({names}), because shiftlock "
-            f"can't read it: {example}"
+            f"not tested: the JSON schema of {part(len(unreadable), len(cases), 'request')} ({names}), because "
+            f"shiftlock can't read it: {example}"
         )
     no_answer = (Outcome.ERROR, Outcome.MISSING)
     answers = [one for one in results if one.role is Role.CANDIDATE and one.completion.outcome not in no_answer]

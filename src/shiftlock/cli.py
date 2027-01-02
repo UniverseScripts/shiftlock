@@ -60,6 +60,7 @@ from shiftlock.summary import (
     shorten,
 )
 from shiftlock.verdict import name_some
+from shiftlock.words import count, listed
 
 app = typer.Typer(
     help="Check whether your own prompts still work before you switch LLM models.",
@@ -287,11 +288,11 @@ def init(
     if old and new:
         say(f"Created {CONFIG_FILE}: {old} -> {new}")
         for other in others:
-            say(f"The provider also names {other}. To test that one, make it the candidate in {CONFIG_FILE}.")
+            say(f"The provider also names {other}. To test that one, write it under `new` in {CONFIG_FILE}.")
         say(f"Next: {shiftlock('import')} <your logged requests>.jsonl")
     else:
-        missing = " and ".join(side for side, model in (("baseline", old), ("candidate", new)) if not model)
-        say(f"Created {CONFIG_FILE}. Set the {missing} model ID next.")
+        missing = listed(f"the {side}" for side, model in (("old", old), ("new", new)) if not model)
+        say(f"Created {CONFIG_FILE}. Write {missing} model into it next.")
 
 
 @app.command("import")
@@ -310,7 +311,7 @@ def import_suite(
     for issue in result.issues:
         say(f"skipped {issue}", err=True)
     if not result.cases:
-        raise SuiteImportError(f"no valid cases in {file}")
+        raise SuiteImportError(f"no valid requests in {file}")
     models = Counter(case.logged_models[0] for case in result.cases if case.logged_models)
     read, result.cases = len(result.cases), without_copies(result.cases)
     copies = read - len(result.cases)
@@ -320,7 +321,8 @@ def import_suite(
         keep = personal_data is PersonalData.KEEP or (
             personal_data is PersonalData.ASK
             and agreed(
-                f"{len(result.flagged)} case(s) look like they contain emails or phone numbers ({names}). Keep them?",
+                f"There seem to be emails or phone numbers in {count(len(result.flagged), 'request')}: {names}. "
+                "Import anyway?",
                 "--personal-data keep or --personal-data drop",
             )
         )
@@ -328,23 +330,27 @@ def import_suite(
             cases = [case for case in cases if not case.has_personal_data]
     if not cases:
         raise SuiteImportError(
-            f"nothing is left to import: every case in {file} looks like it contains emails or phone numbers. "
+            f"nothing is left to import: every request in {file} seems to hold emails or phone numbers. "
             "`--personal-data keep` imports them anyway."
         )
     path = save_suite(cases, name)
     dropped = len(result.cases) - len(cases)
-    left_out = f", {dropped} left out because of emails or phone numbers" if dropped else ""
-    say(f"Imported {len(cases)} case(s) to {path} ({len(result.issues)} skipped{left_out}).")
+    notes = [f"{count(len(result.issues), 'line')} skipped"] if result.issues else []
+    notes += [f"{dropped} left out because of emails or phone numbers"] if dropped else []
+    say(f"Imported {count(len(cases), 'request')} to {path}{f' ({", ".join(notes)})' if notes else ''}.")
     if copies:
         noun = "copy" if copies == 1 else "copies"
         say(f"  - {copies} {noun} of a request left out: asking the same twice costs more and proves nothing more")
     if models:
-        named = ", ".join(f"{model} ({count})" for model, count in models.most_common())
+        named = ", ".join(f"{model} ({number})" for model, number in models.most_common())
         say(f"Models in the file: {named}.")
     if answered := sum(logged_answer(case) is not None for case in cases):
         say(f"Answers in the file: {answered}. They count as the old model's once it is shut down.")
     if unreadable := result.unreadable_answers:
-        say(f"  - {len(unreadable)} answer(s) couldn't be read and count as missing. The first: {unreadable[0]}")
+        lost = (
+            f"{count(len(unreadable), 'answer')} couldn't be read and {'counts' if len(unreadable) == 1 else 'count'}"
+        )
+        say(f"  - {lost} as missing. The first: {unreadable[0]}")
     for note in result.notes + untested_settings(cases):
         say(f"  - {note}")
     if name == "default" and CONFIG_FILE.exists():
@@ -366,10 +372,10 @@ def save(
     config = load_config(config_path)
     plan, model = plan_to_save(config), config.baseline.model
     if plan.old_is_gone and plan.saved_answers < len(plan.known):
-        say(f"{model} is shut down, so it can't answer any more. {plan.saved_answers} answer(s) are saved.")
+        say(f"{model} is shut down, so it can't answer any more. Saved earlier: {count(plan.saved_answers, 'answer')}.")
         raise typer.Exit(ExitCode.INCONCLUSIVE)
     if not plan.calls:
-        say(f"All {plan.saved_answers} answer(s) from {model} are already saved in {ANSWERS}.")
+        say(f"All answers from {model} are already saved in {ANSWERS}.")
         return
     plan.require_prices()
     say(estimate_summary(plan))
@@ -382,18 +388,18 @@ def save(
     in_total = plan_to_save(config).saved_answers
     refused = [result.completion for result in outcome.results if is_rejection(result.completion)]
     left = len(plan.calls) + plan.saved_answers - in_total - len(refused)
-    say(f"Saved {in_total - plan.saved_answers} answer(s) from {model} in {ANSWERS}.")
+    say(f"Saved {count(in_total - plan.saved_answers, 'answer')} from {model} in {ANSWERS}.")
     for note in stand_ins(outcome.results):
         say(note)
     if refused:
-        say(f"{model} refused {len(refused)} call(s): {refused[0].error}")
+        say(f"{model} refused {count(len(refused), 'call')}: {refused[0].error}")
     if left:
         cases = {call.case.id: call.case for call in plan.calls}
         given = [(cases[result.case_id], result.completion) for result in outcome.results]
         incomplete = [completion for case, completion in given if not is_answer(case, completion)]
         why = outcome.shut_down or outcome.stopped
         why = why or next((item.error or "cut off at the token limit" for item in incomplete), "no answer")
-        say(f"{left} answer(s) are missing: {why}")
+        say(f"{count(left, 'answer')} missing: {why}")
     if left or not in_total:
         raise typer.Exit(ExitCode.COST_CAP if outcome.cost_cap_reached else ExitCode.INCONCLUSIVE)
     say("Keep that folder: after the shutdown nobody can make it again.")

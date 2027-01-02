@@ -247,7 +247,7 @@ def test_one_request_that_cannot_be_translated_does_not_stop_the_run(to_claude: 
     result = invoke("run", "--yes")
     assert result.exit_code == 2, result.output
     assert to_claude.asked().count(NEW) == 1
-    assert "2 of 3 request(s) got no answer from the candidate (old, voice)" in result.output
+    assert "2 of 3 requests got no answer from the new model (old, voice)" in result.output
     page = report(result).read_text(encoding="utf-8")
     assert "input_audio" in page and "lookup_order" in page
 
@@ -255,16 +255,16 @@ def test_one_request_that_cannot_be_translated_does_not_stop_the_run(to_claude: 
 def test_the_estimate_leaves_out_what_is_not_sent(to_claude: Models) -> None:
     save_suite([request("fine"), request("voice", messages=[user([AUDIO])])], "default")
     output = invoke("estimate").output
-    assert "2 case(s), 3 call(s)" in output
+    assert "2 requests, 3 calls" in output
     assert (
-        f"1 request(s) can't be sent to {NEW} and stay untested there:\n  - voice: shiftlock can't translate" in output
+        f"1 request can't be sent to {NEW}, so it stays untested there:\n  - voice: shiftlock can't translate" in output
     )
 
 
 def test_a_long_list_of_requests_that_cannot_be_sent_is_cut(to_claude: Models) -> None:
     save_suite([request(f"voice-{number}", messages=[user([AUDIO])]) for number in range(8)], "default")
     output = invoke("estimate").output
-    assert f"8 request(s) can't be sent to {NEW}" in output
+    assert f"8 requests can't be sent to {NEW}" in output
     assert "voice-4" in output and "voice-5" not in output.split("stay untested there")[1]
     assert "  - and 3 more" in output
 
@@ -281,9 +281,9 @@ def test_saving_the_old_answers_has_nothing_to_do_with_claude(to_claude: Models)
     result = invoke("save", "--yes")
     assert result.exit_code == 0, result.output
     assert to_claude.asked() == ["base-model"] * 2
-    assert "Saved 2 answer(s) from base-model" in result.output
+    assert "Saved 2 answers from base-model" in result.output
     assert "shut down, so" not in result.output and NEW not in result.output
-    assert "All 2 answer(s) from base-model are already saved" in invoke("save", "--yes").output
+    assert "All answers from base-model are already saved" in invoke("save", "--yes").output
 
 
 @pytest.fixture
@@ -301,16 +301,14 @@ def test_what_cannot_be_sent_to_the_old_model_is_not_saved(from_claude: Models) 
     result = invoke("save", "--yes")
     assert result.exit_code == 0, result.output
     assert {case_id for case_id, _ in from_claude.calls} == {"fine"}
-    assert "1 request(s) can't be sent to base-model" in result.output
+    assert "1 request can't be sent to base-model" in result.output
     assert "shut down, so" not in result.output
 
 
 def test_the_report_says_why_the_old_answer_is_missing(from_claude: Models) -> None:
     save_suite([request("voice", messages=[user([AUDIO])])], "default")
     result = invoke("run", "--yes")
-    assert (
-        "1 of 1 request(s) have no answer from the old model (voice), e.g. not sent: shiftlock can't" in result.output
-    )
+    assert "1 of 1 request got no answer from the old model (voice), e.g. not sent: shiftlock can't" in result.output
     page = report(result).read_text(encoding="utf-8")
     assert "e.g. not sent: shiftlock can" in page
 
@@ -326,10 +324,9 @@ def test_the_old_models_column_says_why_it_is_empty(from_claude: Models) -> None
 def test_the_report_lists_refusals_before_requests_that_were_not_sent(to_claude: Models) -> None:
     save_suite([request("a-voice", messages=[user([AUDIO])]), request("z-refused")], "default")
     to_claude.responder = lambda case, model: completion("ham") if model == "base-model" else refusal("no", 400)
-    failures = report(invoke("run", "--yes")).read_text(encoding="utf-8").split("Candidate failures")[1]
-    assert failures.index("z-refused") < failures.index("request_rejected")
-    assert failures.index("request_rejected") < failures.index("a-voice") < failures.index("no_answer")
-    assert failures.count("request_rejected") == 1
+    failures = report(invoke("run", "--yes")).read_text(encoding="utf-8").split("What went wrong")[1]
+    assert failures.index("request_rejected") < failures.index("z-refused")
+    assert failures.index("z-refused") < failures.index("no_answer") < failures.index("a-voice")
 
 
 def test_a_logged_answer_is_never_taken_for_claudes(to_claude: Models) -> None:
@@ -400,7 +397,7 @@ def test_only_settings_that_can_change_an_answer_are_named() -> None:
     cases = [TestCase(id="a", messages=messages, settings=who_asked | as_usual)]
     assert untested_settings(cases, ["anthropic"]) == []
     cases.append(TestCase(id="b", messages=messages, settings=who_asked | {"seed": 0, "presence_penalty": 0.5}))
-    assert untested_settings(cases, ["anthropic"]) == ["not tested: presence_penalty (1 case(s)), seed (1 case(s))"]
+    assert untested_settings(cases, ["anthropic"]) == ["not tested: presence_penalty (1 request), seed (1 request)"]
     assert untested_settings(cases, ["openai"]) == []
     json_mode = TestCase(id="c", messages=messages, response_format={"type": "json_object"})
-    assert untested_settings([json_mode], ["anthropic"]) == ["not tested: JSON mode (1 case(s))"]
+    assert untested_settings([json_mode], ["anthropic"]) == ["not tested: JSON mode (1 request)"]

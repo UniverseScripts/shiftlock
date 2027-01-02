@@ -236,8 +236,17 @@ def test_known_rejections_get_the_documented_fix(
     assert suggestion.fix is not None
     assert suggestion.fix.model_dump() == expected
     [line] = suggestion.lines
-    assert line.startswith("documented fix to try: add `fix: ")
-    assert "https://" in line
+    assert line.startswith("fix to try: add `fix: ")
+    assert "Documented here: https://" in line
+
+
+def test_the_fix_names_every_setting_that_it_covers() -> None:
+    """An API names one problem per request, so the others would come as a surprise."""
+    logged = logged_case(temperature=0, max_tokens=300, max_tokens_field="max_tokens", tools=[LOOKUP_TOOL])
+    suggestion = suggest_fix("gpt-6-luna", [LUNA_MAX_TOKENS_ERROR], [logged])
+    assert suggestion is not None
+    [line] = suggestion.lines
+    assert "run again. It covers max_tokens, tools and temperature. Documented here: https://" in line
 
 
 def test_harmless_values_stay() -> None:
@@ -292,8 +301,8 @@ def test_luna_fails_on_a_penalty_even_with_the_documented_change() -> None:
     suggestion = suggest_fix("gpt-6-luna", [LUNA_TEMPERATURE_ERROR], [logged])
     assert suggestion is not None
     assert suggestion.fix == fix(set={"reasoning_effort": "none"}, remove=["presence_penalty"])
-    assert suggestion.lines[0].startswith("fix to try")
-    assert "not documented, seen in our own test: presence_penalty" in suggestion.lines[0]
+    assert "It covers temperature and presence_penalty. " in suggestion.lines[0]
+    assert "Not documented, seen in our own test: presence_penalty. " in suggestion.lines[0]
 
 
 def test_a_penalty_is_told_apart_from_an_outage() -> None:
@@ -342,7 +351,7 @@ def test_a_limit_that_cut_answers_off_is_raised(
     assert suggestion.fix == fix(set=expected)
     [line] = suggestion.lines
     assert line.startswith("fix to try: add `fix: {set: ")
-    assert "your token limit cut off 1 answer(s) of the new model" in line
+    assert line.endswith("run again. Your token limit cut off 1 answer of the new model, so this raises it")
 
 
 def test_no_limit_is_raised_for_requests_that_have_none() -> None:
@@ -363,7 +372,7 @@ def test_a_higher_limit_joins_the_other_changes() -> None:
     assert suggestion.fix == fix(set={"max_tokens": 1024}, remove=["temperature"])
     [line] = suggestion.lines
     assert "https://platform.claude.com" in line
-    assert "cut off 1 answer(s)" in line
+    assert "It covers temperature. Your token limit cut off 1 answer" in line
 
 
 @pytest.mark.parametrize(

@@ -1,6 +1,7 @@
 import json
+import re
 import secrets
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -11,13 +12,19 @@ from shiftlock import __version__
 from shiftlock.checks import unread_answers
 from shiftlock.command import shiftlock
 from shiftlock.config import Config
-from shiftlock.domain import CaseResult, CheckResult, Role, Verdict
+from shiftlock.domain import CaseResult, CheckResult, Decision, Role, Verdict
 from shiftlock.fix import describe
 from shiftlock.runner import RunOutcome
 from shiftlock.security import WORKSPACE, write_private_file
 
 RUNS = WORKSPACE / "runs"
 TITLE_AS_SENT = "As you send it now"
+MEANS = {
+    Decision.GO: "Nothing got worse in your requests, so you can switch.",
+    Decision.CONDITIONAL: "You can switch once you have looked at the points below.",
+    Decision.NO_GO: "Don't switch yet: something that works today would stop working.",
+    Decision.INCONCLUSIVE: "This check can't tell. The points below say what is missing.",
+}
 OLD_ANSWERS = {"asked": "asked now", "saved": "saved earlier", "log": "from your log", "missing": "missing"}
 
 
@@ -70,7 +77,8 @@ def write_run(
         {
             "title": "",
             "verdict": verdict,
-            "failures": candidate_failures(results, check_results, verdict, Role.CANDIDATE),
+            "unanswered": unanswered(results, verdict, Role.CANDIDATE),
+            "failures": failures(results, check_results, Role.CANDIDATE),
             "unread": unread_pairs(results, check_results, Role.CANDIDATE),
         }
     ]
@@ -85,7 +93,8 @@ def write_run(
             {
                 "title": title_with_fix(summary),
                 "verdict": verdict_with_fix,
-                "failures": candidate_failures(results, fixed_checks, verdict_with_fix, Role.CANDIDATE_WITH_FIX),
+                "unanswered": unanswered(results, verdict_with_fix, Role.CANDIDATE_WITH_FIX),
+                "failures": failures(results, fixed_checks, Role.CANDIDATE_WITH_FIX),
                 "unread": unread_pairs(results, fixed_checks, Role.CANDIDATE_WITH_FIX),
             }
         )
@@ -96,13 +105,26 @@ def write_run(
 
 
 def render_html(decision: dict[str, Any], sections: list[dict[str, Any]]) -> str:
-    return render("report.html.j2", decision=decision, sections=sections, old_answers=old_answers(decision))
+    return render(
+        "report.html.j2", decision=decision, sections=sections, old_answers=old_answers(decision), means=MEANS
+    )
+
+
+def pieces(text: str) -> list[str]:
+    """Words and code in turn: every second piece stood between backticks."""
+    return re.split("`([^`]+)`", text)
+
+
+def fields(text: str) -> list[str]:
+    """An answer in JSON, cut between its fields: a line of the report may end there."""
+    return re.split(r'(?<=,)(?=["{\[])', text)
 
 
 def render(template: str, **content: Any) -> str:
     environment = Environment(
         loader=PackageLoader("shiftlock", "templates"), autoescape=select_autoescape(default=True)
     )
+    environment.filters.update(pieces=pieces, fields=fields)
     return environment.get_template(template).render(**content)
 
 
@@ -115,38 +137,38 @@ def unread_pairs(results: list[CaseResult], check_results: list[CheckResult], ro
     ]
 
 
-def candidate_failures(
-    results: list[CaseResult], check_results: list[CheckResult], verdict: Verdict, role: Role
-) -> list[dict[str, Any]]:
-    outputs = {(result.case_id, result.sample, result.role): result.completion for result in results}
-    without_answer = {
-        result.case_id: result for result in reversed(results) if result.role is role and result.completion.error
+def unanswered(results: list[CaseResult], verdict: Verdict, role: Role) -> list[dict[str, Any]]:
+    """The requests without an answer. Each error stands there once, refusals first, then the most frequent ones."""
+    errors = {
+        result.case_id: result.completion.error
+        for result in reversed(results)
+        if result.role is role and result.completion.error
     }
-    rejected = {case_id for case_id in without_answer if f"{case_id}: request_rejected" in verdict.regressions}
-    unanswered = [
+    groups: dict[tuple[bool, str], list[str]] = defaultdict(list)
+    for case_id, error in sorted(errors.items()):
+        groups[f"{case_id}: request_rejected" in verdict.regressions, error].append(case_id)
+    order = sorted(groups, key=lambda group: (not group[0], -len(groups[group])))
+    return [{"refused": refused, "error": error, "requests": groups[refused, error]} for refused, error in order]
+
+
+def failures(results: list[CaseResult], check_results: list[CheckResult], role: Role) -> list[dict[str, Any]]:
+    """What went wrong in the answers. The same thing in several tries of a request stands there once."""
+    outputs = {(result.case_id, result.sample, result.role): result.completion for result in results}
+    groups: dict[tuple[str, str, str], list[CheckResult]] = defaultdict(list)
+    for check in check_results:
+        if check.role is role and not check.passed:
+            groups[check.case_id, check.check, check.detail].append(check)
+    return [
         {
             "case_id": case_id,
-            "sample": result.sample,
-            "check": "request_rejected" if case_id in rejected else "no_answer",
-            "blocking": case_id in rejected,
-            "detail": result.completion.error,
-            "baseline": outputs.get((case_id, result.sample, Role.BASELINE)),
-            "candidate": result.completion,
+            "tries": len(checks),
+            "check": name,
+            "blocking": checks[0].blocking,
+            "detail": detail,
+            "baseline": outputs.get((case_id, checks[0].sample, Role.BASELINE)),
+            "candidate": outputs.get((case_id, checks[0].sample, role)),
         }
-        for case_id, result in sorted(without_answer.items(), key=lambda item: (item[0] not in rejected, item[0]))
-    ]
-    return unanswered + [
-        {
-            "case_id": check.case_id,
-            "sample": check.sample,
-            "check": check.check,
-            "blocking": check.blocking,
-            "detail": check.detail,
-            "baseline": outputs.get((check.case_id, check.sample, Role.BASELINE)),
-            "candidate": outputs.get((check.case_id, check.sample, check.role)),
-        }
-        for check in check_results
-        if check.role is role and not check.passed
+        for (case_id, name, detail), checks in groups.items()
     ]
 
 

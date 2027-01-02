@@ -357,12 +357,14 @@ def test_init_names_the_other_choice(workspace: Path) -> None:
     result = runner.invoke(cli.app, ["init", "--from", "claude-opus-4-5-20251101"])
     first, second = replacements("claude-opus-4-5-20251101")
     assert cli.load_config().candidate.model == first
-    assert f"also names {second}" in result.output
+    assert f"also names {second}. To test that one, write it under `new` in shiftlock.yaml." in result.output
 
 
 def test_init_says_which_model_is_still_missing(workspace: Path) -> None:
     result = runner.invoke(cli.app, ["init", "--from", "gpt-6-luna"])
-    assert "Set the candidate model ID next" in result.output
+    assert "Write the new model into it next" in result.output
+    Path("shiftlock.yaml").unlink()
+    assert "Write the old and the new model into it next" in runner.invoke(cli.app, ["init"]).output
 
 
 def test_init_refuses_a_model_it_cannot_call(workspace: Path) -> None:

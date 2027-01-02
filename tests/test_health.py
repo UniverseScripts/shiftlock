@@ -167,7 +167,7 @@ def test_only_the_named_fields_are_compared() -> None:
 def test_when_nothing_was_saved_since_then() -> None:
     result = check([record for record in saved(good, good) if record["created_at"] < str(CHANGE)])
     assert result.exit_code == ExitCode.INCONCLUSIVE, result.output
-    assert "Nothing was saved since then" in result.output and "40 record(s)" in result.output
+    assert "Nothing was saved since then" in result.output and "40 records" in result.output
 
 
 def test_healthy_data_is_quiet_and_says_what_it_looked_at() -> None:
@@ -259,7 +259,7 @@ def test_too_few_records_after_the_change_are_no_all_clear() -> None:
     records = [record for record in saved(good, good) if record["created_at"] < "2026-10-28"]
     result = check(records)
     assert result.exit_code == ExitCode.INCONCLUSIVE, result.output
-    assert "5 record(s) since" in result.output and "at least 14" in result.output
+    assert "5 records since" in result.output and "at least 14" in result.output
 
 
 def test_jsonl_and_csv_work_too() -> None:
@@ -547,7 +547,7 @@ def test_dates_in_a_field_named_after_a_date_are_left_out(name: str, old: object
     records = saved(lambda number: {name: old}, lambda number: {name: new})
     result = check(records)
     assert result.exit_code == ExitCode.GO and name not in result.output, result.output
-    assert "took over in 1 field(s)" in result.output  # the title
+    assert "took over in 1 field" in result.output  # the title
     result = check(records, "--since", str(CHANGE), "--field", name)
     assert result.exit_code == ExitCode.NO_GO and f"{name}: " in result.output, result.output
 
@@ -576,7 +576,7 @@ def test_a_named_field_that_holds_dates_gets_no_all_clear() -> None:
     assert "due holds dates. Only missing ones would have been noticed." in result.output
     result = check(records, "--since", str(CHANGE), "--field", "due", "--field", "title")
     assert result.exit_code == ExitCode.GO and "due holds dates" in result.output, result.output
-    assert "Nothing went empty or took over in 1 field(s)" in result.output
+    assert "Nothing went empty or took over in 1 field" in result.output
 
 
 @pytest.mark.parametrize(("records", "empty"), [(14, 8), (20, 10), (14, 5)])
@@ -721,8 +721,8 @@ def test_a_job_that_saves_once_a_week_can_be_compared() -> None:
     assert counts in result.output
     result = check(weekly(40, 9))
     assert result.exit_code == ExitCode.INCONCLUSIVE, result.output
-    assert "Before and after 2026-10-23:\n9 record(s) since then and 14 before" in result.output
-    assert "Nothing was saved since then, after 14 record(s) in the 98 days before" in check(weekly(40, 0)).output
+    assert "Before and after 2026-10-23:\n9 records since then and 14 before" in result.output
+    assert "Nothing was saved since then, after 14 records in the 98 days before" in check(weekly(40, 0)).output
     result = check(weekly(40, 40)[:40] + weekly(40, 40)[40::3])
     assert FEWER.format("1.5", "month", "4.3") in result.output, result.output
 
@@ -829,7 +829,7 @@ def test_healthy_data_that_are_saved_again_every_night_are_quiet() -> None:
     every_night(saved(good, good, days=20))
     result = health("nights", "--since", str(CHANGE))
     assert result.exit_code == ExitCode.GO, result.output
-    assert "Nothing went empty or took over in 4 field(s)." in result.output
+    assert "Nothing went empty or took over in 4 fields." in result.output
     assert "20 records before and 20 after" in result.output
 
 
@@ -891,7 +891,7 @@ def test_a_record_with_its_own_day_counts_once_however_many_files_hold_it(
 ) -> None:
     result = dated_nights(saved(good, good, days=30)[:40], moving)
     assert result.exit_code == ExitCode.INCONCLUSIVE, result.output
-    assert "10 record(s) since then and 30 before, by `created_at`" in result.output
+    assert "10 records since then and 30 before, by `created_at`" in result.output
     assert "45 more since then stand in an earlier file too, so each counts once." in result.output
 
 
@@ -982,7 +982,7 @@ def test_old_records_alone_are_no_all_clear() -> None:
     every_night(saved(good, good, days=20)[:25])
     result = health("nights", "--since", str(CHANGE))
     assert result.exit_code == ExitCode.INCONCLUSIVE, result.output
-    assert "5 record(s) since then and 20 before" in result.output and "at least 14" in result.output
+    assert "5 records since then and 20 before" in result.output and "at least 14" in result.output
     assert "110 more since then had been saved on an earlier day, word for word" in result.output
 
 

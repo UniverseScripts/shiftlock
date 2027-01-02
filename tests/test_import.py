@@ -120,9 +120,9 @@ def test_dropped_requests_are_counted_and_named(workspace: Path) -> None:
     write_log([line("ana", "Write to ana@example.com"), line("plain"), line("today", "Today is 2026-12-25 10:30.")])
     result = invoke("import", "log.jsonl", "--personal-data", "drop")
     assert result.exit_code == 0
-    assert "Imported 2 case(s)" in result.output and "1 left out" in result.output
+    assert "Imported 2 requests" in result.output and "1 left out" in result.output
     asked = invoke("import", "log.jsonl")
-    assert "1 case(s)" in asked.output and "ana" in asked.output
+    assert "1 request" in asked.output and "ana" in asked.output
 
 
 def test_a_suite_is_not_replaced_by_an_empty_one(workspace: Path) -> None:
@@ -146,7 +146,7 @@ def test_answers_that_cannot_be_read_are_counted(workspace: Path) -> None:
     write_log([line("a", response="ok"), line("b", response=[1]), line("c", response=[2]), line("d", response=failed)])
     output = invoke("import", "log.jsonl").output
     assert "Answers in the file: 1." in output
-    assert "2 answer(s) couldn't be read" in output and "line 2" in output
+    assert "2 answers couldn't be read" in output and "line 2" in output
 
 
 @pytest.mark.parametrize(
@@ -199,7 +199,7 @@ def test_a_copy_of_a_request_counts_once(workspace: Path) -> None:
     """Three requests that stand in the log eight times each prove no more than three."""
     write_log([line(f"{number}-{copy}", f"Order {number}?") for copy in range(8) for number in range(3)])
     output = invoke("import", "log.jsonl").output
-    assert "Imported 3 case(s)" in output and "21 copies" in output
+    assert "Imported 3 requests" in output and "21 copies" in output
     assert [case.id for case in load_suite(SUITES / "default.jsonl")] == ["0-0", "1-0", "2-0"]
 
 
@@ -226,7 +226,7 @@ def test_the_same_question_from_somebody_else_is_a_copy(name: str, workspace: Pa
     """Many apps name the sender in every request. It changes nothing in the answer."""
     write_log([line(f"r{number}", "Where is my order?", **{name: f"customer-{number}"}) for number in range(3)])
     output = invoke("import", "log.jsonl").output
-    assert "Imported 1 case(s)" in output and "2 copies" in output
+    assert "Imported 1 request" in output and "2 copies" in output
     [kept] = load_suite(SUITES / "default.jsonl")
     assert kept.settings == {name: "customer-0"}, "the request is still sent as it was logged"
 
@@ -257,7 +257,7 @@ def test_copies_with_another_expected_call_stay(workspace: Path) -> None:
         for one in ('{"id": 1}', '{"id": 2}', '{"id": 1}')
     ]
     write_log([{"messages": [question, call], "tools": [LOOKUP_TOOL]} for call in calls])
-    assert "Imported 2 case(s)" in invoke("import", "log.jsonl").output
+    assert "Imported 2 requests" in invoke("import", "log.jsonl").output
 
 
 def test_import_says_what_to_do_next(workspace: Path) -> None:
