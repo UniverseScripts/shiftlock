@@ -1,3 +1,5 @@
+![shiftlock — Check your app before you switch AI models. The illustration shows the switch from gpt-4.1, retiring on 14 January 2027, to gpt-6-luna.](https://raw.githubusercontent.com/UniverseScripts/shiftlock/db27239433dfee68119f94bffea7031d0d202b82/docs/images/shiftlock.jpg)
+
 # shiftlock
 
 Find out whether your own prompts, tool calls and JSON outputs still work before you switch LLM
