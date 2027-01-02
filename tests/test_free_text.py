@@ -78,7 +78,7 @@ def test_a_request_that_the_old_model_refused_too_is_no_regression(run: Run) -> 
 def test_a_changed_label_is_named_but_not_quoted(run: Run) -> None:
     result = run([text("a"), text("b")], "Positive", {"a": "Positive", "b": "positive"})
     assert result.exit_code == ExitCode.CONDITIONAL, result.output
-    assert "1 of 2 request(s) got another value, label or tool call: b. The report shows" in result.output
+    assert "1 of 2 requests got another value, label or tool call: b. The report shows" in result.output
     assert "ositive" not in result.output  # assistants see this text, and they don't get the models' answers
     assert "Positive" in report() and "positive" in report()
 
@@ -106,7 +106,7 @@ def test_a_changed_value_in_json_is_named_but_not_quoted(run: Run) -> None:
     }
     result = run(cases, old, new)
     assert result.exit_code == ExitCode.CONDITIONAL, result.output
-    assert "3 of 3 request(s) got another value, label or tool call: a, b, c." in result.output
+    assert "3 of 3 requests got another value, label or tool call: a, b, c." in result.output
     assert "not compared" not in result.output
     page = html.unescape(report())
     for change in ('intent: "refund" -> "other"', "total: 480 -> 576", 'lookup_order.order_id: "A7" -> "B8"'):
@@ -119,7 +119,7 @@ def test_longer_texts_inside_json_are_left_to_the_reader(run: Run, why: str, unr
     old, new = (json.dumps({"intent": "refund", "why": text}) for text in (LETTER, why))
     result = run([text("a"), text("b")], old, new)
     assert result.exit_code == ExitCode.GO, result.output
-    assert ("not compared: the wording of 2 of 2 answer(s)" in result.output) is unread
+    assert ("not compared: the wording of 2 of 2 answers" in result.output) is unread
     assert (why in html.unescape(report())) is unread
     ruled = run([text("a"), text("b")], old, new, 'checks: [{kind: contains, value: "refund"}]\n')
     assert "not compared" not in ruled.output
@@ -131,18 +131,18 @@ def test_an_advisory_rule_of_the_user_is_named_apart(run: Run) -> None:
         [text("a"), text("b")], {"a": LETTER, "b": "Yes"}, {"a": "Here is your refund, dear.", "b": "No"}, rule
     )
     assert result.exit_code == ExitCode.CONDITIONAL, result.output
-    assert "1 advisory check(s) regressed: a: contains:Ana\n" in result.output
-    assert "1 of 2 request(s) got another value, label or tool call: b." in result.output
+    assert "1 advisory check failed more often: a: contains:Ana\n" in result.output
+    assert "1 of 2 requests got another value, label or tool call: b." in result.output
 
 
 def test_shiftlocks_own_token_limit_is_no_advice_for_the_app(run: Run) -> None:
     cut_off = completion("Dear", outcome=Outcome.TRUNCATED)
     result = run([text("a", max_tokens=None), text("b", max_tokens=None)], LETTER, {"a": LETTER, "b": cut_off})
     assert result.exit_code == ExitCode.INCONCLUSIVE, result.output
-    assert "1 of 2 request(s) set no token limit and hit the one that shiftlock uses (b)" in result.output
+    assert "1 of 2 requests had no token limit and hit the one that shiftlock uses (b)" in result.output
     assert "fix to try" not in result.output
     limited = run([text("a"), text("b", max_tokens=5)], LETTER, {"a": LETTER, "b": cut_off})
-    assert limited.exit_code == ExitCode.NO_GO and "set no token limit" not in limited.output
+    assert limited.exit_code == ExitCode.NO_GO and "had no token limit" not in limited.output
     assert "fix to try" in limited.output
 
 
@@ -152,13 +152,13 @@ def test_a_schema_that_cannot_be_read_is_named_as_not_tested(run: Run) -> None:
     call = completion(tool_calls=[tool_call("lookup_order", order_id="A7")])
     result = run([text("a", tools=[odd]), text("b", tools=[LOOKUP_TOOL])], call, call)
     assert result.exit_code == ExitCode.GO, result.output
-    assert "not tested: the JSON schema of 1 of 2 request(s) (a), because shiftlock can't read it: " in result.output
-    assert "bad escape" in result.output and "regressed" not in result.output
+    assert "not tested: the JSON schema of 1 of 2 requests (a), because shiftlock can't read it: " in result.output
+    assert "bad escape" in result.output and "failed more often" not in result.output
     new = completion(tool_calls=[tool_call("lookup_order", order_id="A8")])
     changed = run([text("a", tools=[odd]), text("b", tools=[LOOKUP_TOOL])], call, {"a": new, "b": call})
     assert changed.exit_code == ExitCode.CONDITIONAL, "the values are compared all the same"
     called = run([text("c", tools=[odd]), text("d", tools=[LOOKUP_TOOL])], {"c": "Which order?", "d": call}, call)
-    assert "(c), because shiftlock can't read it" in called.output and "regressed" not in called.output
+    assert "(c), because shiftlock can't read it" in called.output and "failed more often" not in called.output
 
 
 def test_the_answers_are_on_disk_before_they_are_judged(run: Run, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -179,9 +179,9 @@ def cut(text: str) -> Completion:
     ("old", "new", "expected", "reason"),
     [
         ("Yes", "", ExitCode.NO_GO, "a failed 2 of 2 tries (answered)"),
-        ("Yes", "No", ExitCode.CONDITIONAL, "2 of 2 request(s) got another value, label or tool call: a, b."),
-        ("Yes", "Yes", ExitCode.GO, "no regressions"),
-        (LETTER[:20], "Hello Ana, your mon", ExitCode.INCONCLUSIVE, "the wording of 2 of 2 answer(s)"),
+        ("Yes", "No", ExitCode.CONDITIONAL, "2 of 2 requests got another value, label or tool call: a, b."),
+        ("Yes", "Yes", ExitCode.GO, "nothing got worse"),
+        (LETTER[:20], "Hello Ana, your mon", ExitCode.INCONCLUSIVE, "the wording of 2 of 2 answers"),
     ],
 )
 def test_an_app_that_lives_with_cut_off_answers(run: Run, old: str, new: str, expected: int, reason: str) -> None:
@@ -196,7 +196,7 @@ def test_an_app_that_lives_with_cut_off_answers(run: Run, old: str, new: str, ex
 def test_cut_off_json_was_never_of_use(run: Run) -> None:
     half = cut('{"intent": "ref')
     result = run([request("a", max_tokens=5), text("b"), text("c")], {"a": half, "b": "Yes", "c": "No"}, "Yes")
-    assert "not compared: 1 of 3 request(s) that the old model rejected or cut off (a)" in result.output
+    assert "not compared: 1 of 3 requests that the old model refused or cut off (a)" in result.output
 
 
 def test_a_limit_that_cut_off_only_some_old_answers(run: Run) -> None:
@@ -213,12 +213,12 @@ def test_a_tool_call_that_was_cut_off_was_never_of_use(run: Run) -> None:
     )
     case = text("a", max_tokens=5, tools=[LOOKUP_TOOL])
     result = run([case, text("b")], {"a": half, "b": "Yes"}, {"a": half, "b": "Yes"})
-    assert "not compared: 1 of 2 request(s) that the old model rejected or cut off (a)" in result.output
+    assert "not compared: 1 of 2 requests that the old model refused or cut off (a)" in result.output
 
 
 def test_answers_that_only_shiftlock_cut_off_are_never_compared(run: Run) -> None:
     result = run([text("a", max_tokens=None), text("b")], {"a": cut("Yes"), "b": "Yes"}, {"a": cut("No"), "b": "Yes"})
-    assert "1 of 2 request(s) set no token limit and hit the one that shiftlock uses (a)" in result.output
+    assert "1 of 2 requests had no token limit and hit the one that shiftlock uses (a)" in result.output
     assert "another value" not in result.output
 
 
@@ -245,7 +245,7 @@ def test_a_forbidden_word_is_no_comparison(run: Run) -> None:
     assert (
         "nothing was compared: no request has a format, tools or a rule on what its answer must hold" in result.output
     )
-    assert "not compared: the wording of 2 of 2 answer(s)" in result.output and LETTER in html.unescape(report())
+    assert "not compared: the wording of 2 of 2 answers" in result.output and LETTER in html.unescape(report())
     assert run([text("a"), text("b")], LETTER, "As an AI, I can't.", rule).exit_code == ExitCode.NO_GO
 
 
@@ -271,7 +271,7 @@ def test_text_that_nobody_compared_is_named_and_shown(run: Run) -> None:
         {"a": '{"intent": "other"}', "b": "LOL no."},
     )
     assert result.exit_code == ExitCode.GO, result.output
-    assert "not compared: the wording of 1 of 2 answer(s)" in result.output
+    assert "not compared: the wording of 1 of 2 answers" in result.output
     assert LETTER in report() and "LOL no." in report()
 
 
@@ -319,7 +319,7 @@ def test_the_text_beside_a_tool_call_is_not_passed_over(
     cases = [text("a", tools=[LOOKUP_TOOL]), text("b", tools=[LOOKUP_TOOL])]
     result = run(cases, completion(old, tool_calls=[call]), completion(new, tool_calls=[call]))
     assert result.exit_code == ExitCode.GO, result.output
-    assert ("not compared: the wording of 2 of 2 answer(s)" in result.output) is unread
+    assert ("not compared: the wording of 2 of 2 answers" in result.output) is unread
     assert (LETTER in report()) is unread
     rule = 'checks: [{kind: regex, value: ".*"}]\n'
     assert "not compared" not in run(cases, "", completion(new, tool_calls=[call]), rule).output, "your rule reads it"
@@ -329,11 +329,11 @@ def test_a_code_fence_that_is_gone_is_no_go(run: Run) -> None:
     bare = '{"intent": "refund"}'
     result = run([text("a"), text("b")], f"```json\n{bare}\n```", bare)
     assert result.exit_code == ExitCode.CONDITIONAL, result.output
-    assert "2 advisory check(s) regressed: a: code_fence_as_baseline, b: code_fence_as_baseline" in result.output
+    assert "2 advisory checks failed more often: a: code_fence_as_before, b: code_fence_as_before" in result.output
     assert "code fence" in report()
 
 
-GOES_ON = "request(s) got an answer that goes on after one of your stop words, because the new model doesn't get them: "
+GOES_ON = "requests got an answer that goes on after one of your stop words, because the new model doesn't get them: "
 
 
 @pytest.mark.parametrize("stop", ["Customer:", ["Customer:"], ["###", "\n\nCustomer:"]])
@@ -365,7 +365,7 @@ def test_an_app_that_asks_for_logprobs_has_to_do_without_them(run: Run) -> None:
     result = run(cases, "spam", "spam", "fix: {remove: [logprobs, top_logprobs]}\n")
     as_sent, with_fix = result.output.split("With your fix (remove logprobs, remove top_logprobs): ")
     assert with_fix.startswith("CONDITIONAL"), result.output
-    told = "2 of 3 request(s) ask for logprobs, and the new model gives none: a, b. Does your code read them?"
+    told = "2 of 3 requests asked for logprobs, and the new model gives none: a, b. Does your code read them?"
     assert told in with_fix
     assert "logprobs" not in as_sent
 
@@ -379,15 +379,15 @@ def test_a_long_label_is_compared_like_a_short_one(run: Run, shape: str) -> None
     old, new = shape.format(BILLING), shape.format(REFUNDS)
     result = run([text("a"), text("b")], old, new)
     assert result.exit_code == ExitCode.CONDITIONAL, result.output
-    assert "2 of 2 request(s) got another value, label or tool call: a, b." in result.output
+    assert "2 of 2 requests got another value, label or tool call: a, b." in result.output
     assert "not compared" not in result.output
     assert run([text("a"), text("b")], old, old).exit_code == ExitCode.GO
     once = run([text("c"), text("d")], {"c": old, "d": shape.format("Delivery to another address")}, new)
-    assert "not compared: the wording of 2 of 2 answer(s)" in once.output
+    assert "not compared: the wording of 2 of 2 answers" in once.output
 
 
 def test_a_sentence_that_comes_again_is_no_label(run: Run) -> None:
     result = run([text("a"), text("b"), request("c")], {"a": LETTER, "b": LETTER, "c": '{"intent": "other"}'},
                  {"a": "Hello Ana, the money is on its way.", "b": LETTER, "c": '{"intent": "other"}'})  # fmt: skip
     assert result.exit_code == ExitCode.GO, result.output
-    assert "not compared: the wording of 2 of 3 answer(s)" in result.output
+    assert "not compared: the wording of 2 of 3 answers" in result.output

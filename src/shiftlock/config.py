@@ -63,7 +63,7 @@ class Thresholds(StrictModel):
 
 
 class FixConfig(StrictModel):
-    """A change to the request settings. Only a second round of calls to the candidate gets it."""
+    """A change to the request settings. Only a second round of calls to the new model gets it."""
 
     set: dict[str, Any] = {}
     remove: list[str] = []
@@ -92,10 +92,13 @@ class FixConfig(StrictModel):
 
 
 class Config(StrictModel):
+    """`old` and `new` in the file. `baseline` and `candidate` work there too, and the code says these."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, validate_by_name=True, validate_by_alias=True)
     version: Literal[1]
     suite: Path
-    baseline: ModelTarget
-    candidate: ModelTarget
+    baseline: ModelTarget = Field(alias="old")
+    candidate: ModelTarget = Field(alias="new")
     checks: list[CheckConfig] = []
     thresholds: Thresholds = Thresholds()
     samples_per_case: int = Field(default=1, ge=1, le=10)
@@ -112,16 +115,16 @@ class Config(StrictModel):
 TEMPLATE = """\
 version: 1
 suite: .shiftlock/suites/default.jsonl
-baseline:
+old:
   provider: anthropic
   model: replace-with-current-model-id
-candidate:
+new:
   provider: anthropic
   model: replace-with-replacement-model-id
-samples_per_case: 3
+samples_per_case: 3  # how often each request is asked
 concurrency: 4
-max_tokens: 2048
-max_cost_usd: 5
+max_tokens: 2048  # for requests that set no limit
+max_cost_usd: 5  # a run stops before it costs more
 thresholds:
   min_cases: 20
   max_error_rate: 0.10

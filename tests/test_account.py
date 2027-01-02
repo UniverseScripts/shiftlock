@@ -255,7 +255,7 @@ def test_an_account_problem_is_never_saved_as_an_answer(models: dict[str, Comple
     models["base-model"] = no_account()
     assert USED_UP in str(invoke("save").exception)
     models["base-model"] = GOOD
-    assert "Saved 2 answer(s)" in invoke("save").output
+    assert "Saved 2 answers" in invoke("save").output
     assert invoke("run").exit_code == ExitCode.GO
 
 
@@ -269,9 +269,9 @@ def test_a_refusal_is_asked_again_as_long_as_the_old_model_runs(models: dict[str
     """It can be an account problem that shiftlock doesn't know, and after the shutdown it is too late to ask."""
     models["base-model"] = refused()
     first = invoke("save")
-    assert "Saved 0 answer(s)" in first.output and "HTTP 400: Unsupported parameter" in first.output
+    assert "Saved 0 answers" in first.output and "HTTP 400: Unsupported parameter" in first.output
     assert first.exit_code == ExitCode.INCONCLUSIVE
     models["base-model"] = GOOD
-    assert "Saved 2 answer(s)" in invoke("save").output
+    assert "Saved 2 answers" in invoke("save").output
     models["base-model"] = ProviderError("HTTP 404: base-model was retired", status_code=404, retryable=False)
     assert invoke("run").exit_code == ExitCode.GO  # the answers count, not the refusals from before

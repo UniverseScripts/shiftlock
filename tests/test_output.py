@@ -15,6 +15,7 @@ from shiftlock import cli
 from shiftlock.ai_map import HOW_TO
 from shiftlock.errors import ExitCode
 from shiftlock.mcp import Server, Tool, serve_stdio
+from shiftlock.report import fields, pieces
 from shiftlock.security import clean, configure_logging
 from shiftlock.suite import save_suite
 from tests.test_answers import Models, models, refusal, request  # noqa: F401
@@ -146,22 +147,22 @@ def in_a_terminal(monkeypatch: pytest.MonkeyPatch, text: str, columns: int = 44)
 
 
 LINK = "https://developers.openai.com/api/docs/guides/latest-model"
-REASON = f"  - documented fix to try: add `fix: {{remove: [max_tokens]}}` to shiftlock.yaml and run again ({LINK})"
+REASON = f"  - fix to try: add `fix: {{remove: [max_tokens]}}` to shiftlock.yaml and run again. Documented here: {LINK}"
 
 
 def test_a_terminal_gets_lines_that_end_between_two_words(monkeypatch: pytest.MonkeyPatch) -> None:
     """Left alone, a terminal ends the line in the middle of a word: "add a rule for t|hem"."""
     lines = in_a_terminal(monkeypatch, REASON)
     assert " ".join(lines).split() == REASON.split()
-    assert [line for line in lines if len(line) >= 44] == [f"    ({LINK})"]  # a link only works in one piece
-    assert lines[0].startswith("  - documented") and all(line.startswith("    ") for line in lines[1:])
+    assert [line for line in lines if len(line) >= 44] == [f"    {LINK}"]  # a link only works in one piece
+    assert lines[0].startswith("  - fix to try") and all(line.startswith("    ") for line in lines[1:])
 
 
 def test_code_stays_in_one_piece_where_it_fits(monkeypatch: pytest.MonkeyPatch) -> None:
     assert any("`fix: {remove: [max_tokens]}`" in line for line in in_a_terminal(monkeypatch, REASON))
     narrow = in_a_terminal(monkeypatch, REASON, columns=24)
     assert " ".join(narrow).split() == REASON.split()
-    assert [line for line in narrow if len(line) >= 24] == [f"    ({LINK})"]
+    assert [line for line in narrow if len(line) >= 24] == [f"    {LINK}"]
 
 
 def test_a_bullet_is_never_left_alone(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -187,6 +188,17 @@ def test_instructions_to_copy_keep_their_lines(tmp_path: Path, monkeypatch: pyte
     with pytest.raises(typer.Exit):
         cli.map_steps()
     assert HOW_TO in terminal.getvalue()
+
+
+def test_a_long_answer_wraps_between_its_fields() -> None:
+    answer = '{"supplier":"Sorrel, Ltd","items":[{"sku":"A"},{"sku":"B"}],"due":null}'
+    assert fields(answer) == ['{"supplier":"Sorrel, Ltd",', '"items":[{"sku":"A"},', '{"sku":"B"}],', '"due":null}']
+    assert fields("") == [""] and fields("Hello, there.") == ["Hello, there."]
+
+
+def test_code_in_a_sentence_is_every_second_piece() -> None:
+    assert pieces("add `fix: {remove: [stop]}` to it, or `") == ["add ", "fix: {remove: [stop]}", " to it, or `"]
+    assert pieces("`temperature` is deprecated") == ["", "temperature", " is deprecated"]
 
 
 def test_spaces_of_other_scripts_stay_spaces() -> None:

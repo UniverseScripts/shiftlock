@@ -14,7 +14,7 @@ from shiftlock.structure import json_inside, layout_of, names_in
 from shiftlock.verdict import decide
 from tests.conftest import completion, tool_call
 
-STRUCTURE = "same_structure_as_baseline"
+STRUCTURE = "same_structure_as_before"
 JSON_MODE = {"type": "json_object"}
 Answer = Any  # one try: an object or a list, or a text as it stands
 
@@ -506,7 +506,7 @@ def test_a_single_slip_is_told_but_does_not_block() -> None:
     once = [GOOD[0][0], GOOD[0][0], SLIP]
     _, verdict = compared(GOOD, [once, *GOOD[1:]])
     assert verdict.decision is Decision.CONDITIONAL
-    assert f"1 advisory check(s) regressed: r0: {STRUCTURE}" in verdict.reasons
+    assert f"1 advisory check failed more often: r0: {STRUCTURE}" in verdict.reasons
     assert compared(GOOD, [[SLIP] * 3, *GOOD[1:]])[1].decision is Decision.NO_GO, "all tries of a request"
     assert compared(GOOD, [*[once] * 6, *GOOD[6:]])[1].decision is Decision.CONDITIONAL, "one in ten"
     assert compared(GOOD, [*[once] * 7, *GOOD[7:]])[1].decision is Decision.NO_GO
@@ -518,7 +518,7 @@ def test_a_field_that_is_gone_blocks_only_if_that_happens_often(without: dict[st
     two, three = ([*[[without] * 3] * count, *GOOD[count:]] for count in (2, 3))
     _, verdict = compared(GOOD, two)
     assert verdict.decision is Decision.CONDITIONAL
-    assert f"2 advisory check(s) regressed: r0: {STRUCTURE}, r1: {STRUCTURE}" in verdict.reasons
+    assert f"2 advisory checks failed more often: r0: {STRUCTURE}, r1: {STRUCTURE}" in verdict.reasons
     assert compared(GOOD, three)[1].decision is Decision.NO_GO, "more than one in ten"
 
 
@@ -718,7 +718,7 @@ def test_a_schema_says_itself_what_may_be_missing() -> None:
     assert faults([[{"name": ["Ann"]}] * 3] * 4, [[{"name": "Ann"}] * 3] * 4, mode=None, schema=either) == {}
     strict = {**schema, "required": ["name", "phone"]}
     checks, _ = compared(old, [[{"error": "I can't."}] * 3] * 4, mode=None, schema=strict)
-    assert {one.check for one in checks if not one.passed} == {"schema_match", "same_values_as_baseline"}, "told once"
+    assert {one.check for one in checks if not one.passed} == {"schema_match", "same_values_as_before"}, "told once"
 
 
 @pytest.mark.parametrize(

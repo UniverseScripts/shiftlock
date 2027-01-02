@@ -114,7 +114,7 @@ def test_other_ways_to_write_a_date(write: Callable[[dt.date], str]) -> None:
 def test_dots_say_that_the_day_comes_first() -> None:
     days = [dt.date(2026, 12, 1 + number % 12) for number in range(40)]
     Path("a.csv").write_text(table(";", lambda day: f"{day:%d.%m.%Y}", days), encoding="utf-8")
-    assert "6 record(s) since then and 34 before" in health("a.csv").output  # 11 and 12 December, 1 to 10 December
+    assert "6 records since then and 34 before" in health("a.csv").output  # 11 and 12 December, 1 to 10 December
 
 
 @pytest.mark.parametrize("last", [12, 28])
@@ -165,7 +165,7 @@ def test_records_without_a_date_are_counted(arguments: tuple[str, ...]) -> None:
     Path("a.json").write_text(json.dumps(records + [{"processed_at": None, "summary": None}] * 40), encoding="utf-8")
     result = health("a.json", *arguments)
     assert result.exit_code == ExitCode.INCONCLUSIVE, result.output
-    assert "40 record(s) have no date, so they were left out" in result.output
+    assert "Left out: 40 records without a date" in result.output
 
 
 @pytest.mark.parametrize("wrapped", [False, True])
@@ -175,7 +175,7 @@ def test_a_date_that_most_records_lack_is_named_but_not_used(wrapped: bool) -> N
     Path("a.json").write_text(json.dumps(content), encoding="utf-8")
     error = str(health("a.json").exception)
     assert "`created` holds a date in only 40 of 80 records" in error and "--date-field" in error
-    assert "40 record(s) have no date" in health("a.json", "--date-field", "created").output
+    assert "Left out: 40 records without a date" in health("a.json", "--date-field", "created").output
 
 
 def test_a_date_field_that_can_not_be_read_is_an_error_even_if_another_can() -> None:
@@ -191,15 +191,15 @@ def test_a_few_records_without_a_date_are_only_mentioned() -> None:
     records = [{"created": str(day), "summary": f"Text {number}"} for number, day in enumerate(DAYS)]
     Path("a.json").write_text(json.dumps([*records, {"created": "", "summary": "x"}]), encoding="utf-8")
     result = health("a.json")
-    assert result.exit_code == ExitCode.GO and "1 record(s) have no date" in result.output, result.output
+    assert result.exit_code == ExitCode.GO and "Left out: 1 record without a date" in result.output, result.output
 
 
 def test_missing_dates_are_mentioned_if_there_are_too_few_records() -> None:
     records = [{"created": str(day), "summary": "x"} for day in DAYS[10:25]] + [{"created": None, "summary": ""}] * 50
     Path("a.json").write_text(json.dumps(records), encoding="utf-8")
     result = health("a.json", "--date-field", "created")
-    assert result.exit_code == ExitCode.INCONCLUSIVE and "5 record(s) since then and 10 before" in result.output
-    assert "50 record(s) have no date, so they were left out." in result.output
+    assert result.exit_code == ExitCode.INCONCLUSIVE and "5 records since then and 10 before" in result.output
+    assert "Left out: 50 records without a date." in result.output
 
 
 def test_missing_dates_are_mentioned_for_each_file() -> None:

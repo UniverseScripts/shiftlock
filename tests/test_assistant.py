@@ -89,7 +89,7 @@ def test_refuses_to_search_a_whole_computer(helper: Assistant, monkeypatch: pyte
 def test_estimate_names_the_models_the_cost_and_the_next_step(helper: Assistant) -> None:
     text = helper.estimate_check()
     assert "gpt-4.1 -> gpt-6-luna" in text
-    assert "3 case(s), 6 call(s)" in text and "Worst-case cost: $0." in text
+    assert "3 requests, 6 calls" in text and "Worst-case cost: $0." in text
     assert "limit in shiftlock.yaml: $5" in text and "run_check" in text
 
 

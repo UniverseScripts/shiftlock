@@ -11,6 +11,7 @@ from shiftlock.errors import ConfigError
 from shiftlock.fix import sends
 from shiftlock.providers import unsent_settings
 from shiftlock.security import WORKSPACE, write_private_file
+from shiftlock.words import count
 
 SUITES = WORKSPACE / "suites"
 
@@ -64,4 +65,6 @@ def untested_settings(cases: list[TestCase], providers: Iterable[str] = ()) -> l
     )
     if not counts:
         return []
-    return ["not tested: " + ", ".join(f"{name} ({count} case(s))" for name, count in sorted(counts.items()))]
+    return [
+        "not tested: " + ", ".join(f"{name} ({count(number, 'request')})" for name, number in sorted(counts.items()))
+    ]

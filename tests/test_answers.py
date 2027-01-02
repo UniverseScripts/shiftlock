@@ -102,7 +102,7 @@ def sources(result: Result) -> set[str | None]:
 def test_save_asks_only_the_old_model_and_only_once(models: Models) -> None:
     result = invoke("save", "--yes")
     assert result.exit_code == ExitCode.GO, result.output
-    assert "Saved 4 answer(s) from base-model" in result.output
+    assert "Saved 4 answers from base-model" in result.output
     assert models.asked() == ["base-model"] * 4
     assert "already saved" in invoke("save", "--yes").output
     assert models.asked() == []
@@ -110,7 +110,7 @@ def test_save_asks_only_the_old_model_and_only_once(models: Models) -> None:
 
 def test_save_names_the_cost_and_asks_first(models: Models) -> None:
     result = CliRunner().invoke(cli.app, ["save"], input="n\n")
-    assert "2 case(s), 4 call(s)" in result.output and "Worst-case cost: $" in result.output
+    assert "2 requests, 4 calls" in result.output and "Worst-case cost: $" in result.output
     assert models.asked() == [] and not ANSWERS.exists()
 
 
@@ -156,14 +156,14 @@ def test_save_reports_requests_without_an_answer(models: Models) -> None:
     models.old = refusal(SHUT_DOWN, 404)
     result = invoke("save", "--yes")
     assert result.exit_code == ExitCode.INCONCLUSIVE
-    assert "Saved 0 answer(s)" in result.output and "has been deprecated" in result.output
+    assert "Saved 0 answers" in result.output and "has been deprecated" in result.output
 
 
 def test_a_second_run_asks_only_the_new_model(models: Models) -> None:
     assert invoke("run", "--yes").exit_code == ExitCode.GO
     assert sorted(models.asked()) == ["base-model"] * 4 + ["new-model"] * 4
     estimate = invoke("estimate").output
-    assert "2 case(s), 4 call(s)" in estimate and "4 answer(s) from base-model are saved" in estimate
+    assert "2 requests, 4 calls" in estimate and "Saved already and free: 4 answers from base-model" in estimate
     second = invoke("run", "--yes")
     assert second.exit_code == ExitCode.GO, second.output
     assert models.asked() == ["new-model"] * 4
@@ -226,15 +226,15 @@ def test_without_any_old_answer_the_rules_still_count(models: Models) -> None:
     models.old = refusal(SHUT_DOWN, 404)
     result = invoke("run", "--yes")
     assert result.exit_code == ExitCode.CONDITIONAL, result.output
-    assert "2 of 2 request(s) have no answer from the old model" in result.output
+    assert "2 of 2 requests got no answer from the old model" in result.output
     models.new = BROKEN
     broken = invoke("run", "--yes")
-    assert broken.exit_code == ExitCode.NO_GO and "on the baseline" not in broken.output
+    assert broken.exit_code == ExitCode.NO_GO and "than with the old one" not in broken.output
     assert "No answer from the old model" in report(broken).read_text(encoding="utf-8")
     assert sources(broken) == {None}
     models.new = refusal("HTTP 400: Unsupported parameter", 400)
     rejected = invoke("run", "--yes")
-    assert rejected.exit_code == ExitCode.NO_GO and "the baseline accepted" not in rejected.output
+    assert rejected.exit_code == ExitCode.NO_GO and "that the old model answered" not in rejected.output
 
 
 def test_a_mistyped_old_model_is_not_taken_for_a_shutdown(models: Models) -> None:
@@ -315,7 +315,7 @@ def test_a_part_without_an_old_answer_does_not_hide_the_rest(models: Models) -> 
     Path("prices.yaml").write_text(PRICES.replace("input_per_million: 1,", "input_per_million: 9,"), encoding="utf-8")
     result = invoke("run", "--yes")
     assert "base-model's answers: 2 saved earlier, 2 missing" in result.output
-    assert "1 of 2 request(s) have no answer from the old model" in result.output
+    assert "1 of 2 requests got no answer from the old model" in result.output
     assert "cost up" in result.output  # still compared for the request that has both answers
 
 
@@ -337,7 +337,7 @@ def test_the_retest_with_a_fix_uses_the_saved_answers_too(models: Models) -> Non
     Path("shiftlock.yaml").write_text(CONFIG + "fix: {set: {seed: 1}}\n", encoding="utf-8")
     result = invoke("run", "--yes")
     assert models.asked() == ["new-model"] * 8
-    assert result.output.count("4 blocking check(s) failed more often on the candidate than on the baseline") == 2
+    assert result.output.count("4 blocking checks failed more often with the new model than with the old one") == 2
 
 
 def test_the_old_providers_key_is_not_needed_for_saved_answers(models: Models, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -367,8 +367,8 @@ def test_requests_that_the_old_model_refuses_are_no_failure(models: Models) -> N
     )
     result = invoke("save", "--yes")
     assert result.exit_code == ExitCode.GO, result.output
-    assert "Saved 2 answer(s) from base-model" in result.output
-    assert "base-model refused 2 call(s): HTTP 400: Unsupported parameter" in result.output
+    assert "Saved 2 answers from base-model" in result.output
+    assert "base-model refused 2 calls: HTTP 400: Unsupported parameter" in result.output
     models.calls.clear()
     assert invoke("save", "--yes").exit_code == ExitCode.GO
     assert models.calls == [("a", "base-model")] * 2  # as long as it runs, it has the last word
@@ -378,7 +378,7 @@ def test_half_an_answer_is_not_saved(models: Models) -> None:
     models.responder = lambda case, model: completion("{", outcome=Outcome.TRUNCATED)
     result = invoke("save", "--yes")
     assert result.exit_code == ExitCode.INCONCLUSIVE
-    assert "Saved 0 answer(s)" in result.output and "cut off at the token limit" in result.output
+    assert "Saved 0 answers" in result.output and "cut off at the token limit" in result.output
 
 
 def test_an_answer_that_the_apps_own_limit_cuts_off_is_saved(models: Models) -> None:
@@ -387,7 +387,7 @@ def test_an_answer_that_the_apps_own_limit_cuts_off_is_saved(models: Models) -> 
     models.responder = lambda case, model: completion("Posit", outcome=Outcome.TRUNCATED)
     result = invoke("save", "--yes")
     assert result.exit_code == ExitCode.GO, result.output
-    assert "Saved 2 answer(s)" in result.output
+    assert "Saved 2 answers" in result.output
     models.asked()
     assert invoke("save", "--yes").exit_code == ExitCode.GO
     assert models.asked() == []
@@ -458,9 +458,9 @@ def test_a_missing_answer_is_not_compared_with_a_tool_call(models: Models) -> No
 def test_a_passing_error_is_not_kept_as_an_answer(models: Models) -> None:
     models.old = refusal("HTTP 503: overloaded", 503)
     first = invoke("save", "--yes")
-    assert "Saved 0 answer(s)" in first.output and "overloaded" in first.output
+    assert "Saved 0 answers" in first.output and "overloaded" in first.output
     models.old = GOOD
-    assert "Saved 4 answer(s)" in invoke("save", "--yes").output
+    assert "Saved 4 answers" in invoke("save", "--yes").output
 
 
 @pytest.mark.parametrize(
@@ -478,7 +478,7 @@ def test_a_passing_error_is_not_kept_as_an_answer(models: Models) -> None:
 def test_the_real_replies_of_both_providers_are_understood(models: Models, reply: str, gone: bool) -> None:
     models.old = refusal(f"HTTP 404: {reply}", 404)
     result = invoke("run", "--yes")
-    assert ("of calls to the baseline failed" in result.output) is not gone, (
+    assert ("of calls to the old model failed" in result.output) is not gone, (
         "a mistyped name is an error, a shutdown isn't"
     )
     assert result.exit_code == (ExitCode.CONDITIONAL if gone else ExitCode.INCONCLUSIVE)

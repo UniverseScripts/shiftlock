@@ -35,12 +35,12 @@ from shiftlock.values import (
 WHOLE_ANSWERS = {Outcome.COMPLETE, Outcome.REFUSED}
 SILENT_ON_CONTENT = {"answered", "not_contains", "max_latency_ms", "max_cost_usd"}
 SCHEMA_READABLE = "schema_readable"
-STRUCTURE = "same_structure_as_baseline"
-STOP_WORDS = "stop_words_as_baseline"
-LOGPROBS = "logprobs_as_baseline"
+STRUCTURE = "same_structure_as_before"
+STOP_WORDS = "stop_words_as_before"
+LOGPROBS = "logprobs_as_before"
 MAX_SLIPS = 0.10  # of the answers in a step: how many more of the new than of the old ones may be built in another way
 RULES_ON_TEXT = {"contains", "regex"}
-READS_THE_TEXT = {"json_valid", "same_label_as_baseline"} | RULES_ON_TEXT
+READS_THE_TEXT = {"json_valid", "same_label_as_before"} | RULES_ON_TEXT
 MAX_LABEL_LENGTH = 40
 MAX_NAMED_CHANGES = 5
 
@@ -197,26 +197,26 @@ def evaluate(
                 content = content if error else ("json", parsed)
             elif result.role is Role.CANDIDATE and (labels := labels_in(old_answers, long_labels)):
                 changed = "" if text in labels else f"{shown((old_answers[0].text or '').strip())} -> {shown(text)}"
-                outcomes.append(("same_label_as_baseline", False, not changed, changed))
+                outcomes.append(("same_label_as_before", False, not changed, changed))
     if structure and has_values:
         fault = structure.fault_in(completion)
         outcomes.append((STRUCTURE, not fault or fault.total, not fault, fault.problem if fault else ""))
     if case.offered_tools:
         outcomes += tool_checks(case, completion)
         if case.expected_tool_calls is None and old_answers and result.role is Role.CANDIDATE:
-            outcomes.append(("same_tools_as_baseline", False, *same_tools(completion, old_answers)))
+            outcomes.append(("same_tools_as_before", False, *same_tools(completion, old_answers)))
     if case.expected_tool_calls is not None:
         outcomes.append(("tool_call_match", True, *tool_call_match(case, result)))
     elif content and result.role is Role.CANDIDATE:
         comparable = [values for kind, values in old_contents if kind == content[0]]
         if comparable:
-            outcomes.append(("same_values_as_baseline", False, *same_values(content[1], comparable, long_labels)))
+            outcomes.append(("same_values_as_before", False, *same_values(content[1], comparable, long_labels)))
             if content[0] == "json" and (changed_fence := other_fence(completion, old_answers)):
-                outcomes.append(("code_fence_as_baseline", False, False, changed_fence))
+                outcomes.append(("code_fence_as_before", False, False, changed_fence))
         if changed_numbers := with_decimals(completion, whole_numbers):
             named = ", ".join(f"{place or 'the list'}: {number}" for place, number in changed_numbers.items())
             told = f"{named}, and the old model only wrote whole numbers there"
-            outcomes.append(("whole_numbers_as_baseline", False, False, told))
+            outcomes.append(("whole_numbers_as_before", False, False, told))
     if result.role is Role.CANDIDATE:
         outcomes += without_its_settings(case, result)
     for check in checks:
@@ -322,7 +322,7 @@ def tool_call_match(case: TestCase, result: CaseResult) -> tuple[bool, str]:
 
 def same_tools(answer: Completion, old_answers: list[Completion]) -> tuple[bool, str]:
     known, called = [tools_called(old) for old in old_answers], tools_called(answer)
-    return called in known, "" if called in known else f"baseline called {known[0]}, candidate called {called}"
+    return called in known, "" if called in known else f"the old model called {known[0]}, the new one {called}"
 
 
 def tools_called(answer: Completion) -> list[str]:

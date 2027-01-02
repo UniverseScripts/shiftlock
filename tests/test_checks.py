@@ -73,7 +73,7 @@ def test_a_tool_call_is_not_read_as_json() -> None:
         case = tool_case().model_copy(update=wants_json)
         for answer in (completion(tool_calls=[call]), completion("Let me look that up.", tool_calls=[call])):
             checks = evaluate(case, result(answer), [completion('{"intent": "refund"}')], [])
-            assert outcomes(checks) == {"answered": True, "tool_calls_valid": True, "same_tools_as_baseline": False}
+            assert outcomes(checks) == {"answered": True, "tool_calls_valid": True, "same_tools_as_before": False}
         assert not outcomes(evaluate(case, result(completion("Let me look that up.")), [], []))["json_valid"]
     assert "json_valid" not in outcomes(evaluate(tool_case(), result(completion("It arrives today.")), [], []))
 
@@ -94,10 +94,8 @@ def test_candidate_compared_to_baseline_tools_is_advisory() -> None:
     case = tool_case()
     old = completion(tool_calls=[tool_call("lookup_order", order_id="A")])
     checks = evaluate(case, result(completion("no tool")), [old], [])
-    advisory = [check for check in checks if check[0] == "same_tools_as_baseline"]
-    assert advisory == [
-        ("same_tools_as_baseline", False, False, "baseline called ['lookup_order'], candidate called []")
-    ]
+    advisory = [check for check in checks if check[0] == "same_tools_as_before"]
+    assert advisory == [("same_tools_as_before", False, False, "the old model called ['lookup_order'], the new one []")]
 
 
 def test_configured_checks() -> None:
@@ -129,7 +127,7 @@ def test_a_provider_without_logprobs_gives_none() -> None:
         answer = result(completion("spam"), role=role).model_copy(update={"provider": "anthropic"})
         return [name for name, _, passed, _ in evaluate(case, answer, [completion("spam")], []) if not passed]
 
-    assert from_claude(Role.CANDIDATE, logprobs=True) == ["logprobs_as_baseline"]
+    assert from_claude(Role.CANDIDATE, logprobs=True) == ["logprobs_as_before"]
     assert from_claude(Role.CANDIDATE, logprobs=False) == from_claude(Role.CANDIDATE, seed=7) == []
     assert from_claude(Role.BASELINE, logprobs=True) == [], "that app never got any"
 
@@ -140,7 +138,7 @@ def test_every_new_answer_is_compared_with_all_old_ones() -> None:
     for fine in (completion(tool_calls=[refund, status]), completion(tool_calls=[status, refund]), completion("Hm?")):
         assert advisory(tool_case(), fine, old) == {}
     assert advisory(tool_case(), completion(tool_calls=[status]), old) == {
-        "same_tools_as_baseline": "baseline called ['refund', 'status'], candidate called ['status']"
+        "same_tools_as_before": "the old model called ['refund', 'status'], the new one ['status']"
     }
 
 
@@ -151,7 +149,7 @@ def test_the_order_of_parallel_calls_hides_no_change() -> None:
     swapped = completion(tool_calls=list(reversed(calls(20, 5).tool_calls)))
     assert advisory(tool_case(), swapped, [calls(20, 5)]) == {}
     changed = completion(tool_calls=list(reversed(calls(20, 6).tool_calls)))
-    assert advisory(tool_case(), changed, [calls(20, 5)]) == {"same_values_as_baseline": "refund[1].amount: 5 -> 6"}
+    assert advisory(tool_case(), changed, [calls(20, 5)]) == {"same_values_as_before": "refund[1].amount: 5 -> 6"}
 
 
 def test_an_old_answer_that_was_cut_off_is_not_compared() -> None:
@@ -162,21 +160,21 @@ def test_an_old_answer_that_was_cut_off_is_not_compared() -> None:
         result(cut_off, role=Role.BASELINE),
         result(completion("Posit")),
     ]
-    labels = [check for check in evaluate_all([case], results, []) if check.check == "same_label_as_baseline"]
+    labels = [check for check in evaluate_all([case], results, []) if check.check == "same_label_as_before"]
     assert [label.passed for label in labels] == [False]
 
 
 def test_values_in_json_and_tool_calls_are_compared() -> None:
     old = [completion('{"intent": "refund"}'), completion('{"intent": "complaint"}')]
     assert advisory(schema_case(), completion('{ "intent":"complaint" }'), old) == {}
-    changed = {"same_values_as_baseline": 'intent: "refund" -> "other"'}
+    changed = {"same_values_as_before": 'intent: "refund" -> "other"'}
     assert advisory(schema_case(), completion('{"intent": "other"}'), old) == changed
     assert advisory(schema_case(), completion('{"intent": "other"}'), old, Role.BASELINE) == {}
     assert advisory(schema_case(), completion('{"intent": "other"}'), []) == {}
 
     called = [completion(tool_calls=[tool_call("lookup_order", order_id="A")])]
     other = completion(tool_calls=[tool_call("lookup_order", order_id="B")])
-    assert advisory(tool_case(), other, called) == {"same_values_as_baseline": 'lookup_order.order_id: "A" -> "B"'}
+    assert advisory(tool_case(), other, called) == {"same_values_as_before": 'lookup_order.order_id: "A" -> "B"'}
     expected = tool_case(expected=[tool_call("lookup_order", order_id="B")])
     assert advisory(expected, other, called) == {}, "the user said what the right call is"
 
@@ -185,14 +183,14 @@ def test_json_that_only_the_prompt_asks_for_is_compared_as_well() -> None:
     case = tool_case().model_copy(update={"tools": []})
     old = [completion('{"intent": "refund"}')]
     assert advisory(case, completion('{"intent": "other"}'), old) == {
-        "same_values_as_baseline": 'intent: "refund" -> "other"'
+        "same_values_as_before": 'intent: "refund" -> "other"'
     }
     fenced = completion('```json\n{"intent": "refund"}\n```')
     [(name, problem)] = advisory(case, fenced, old).items()
     assert name == "json_valid" and "code fence" in problem
     assert advisory(case, fenced, [fenced]).keys() == {"json_valid"}, "the old model does it too: see the verdict"
     assert advisory(case, completion("Sorry?"), old).keys() == {"json_valid"}
-    assert advisory(case, completion("12"), old) == {"same_values_as_baseline": 'answer: {"intent": "refund"} -> 12'}
+    assert advisory(case, completion("12"), old) == {"same_values_as_before": 'answer: {"intent": "refund"} -> 12'}
     assert not outcomes(evaluate(case, result(completion("")), old, []))["answered"]
     assert "json_valid" not in outcomes(evaluate(case, result(completion("Sorry?")), [completion("Yes")], []))
 
@@ -200,7 +198,7 @@ def test_json_that_only_the_prompt_asks_for_is_compared_as_well() -> None:
 def test_a_changed_label_shows_both_words() -> None:
     case = tool_case().model_copy(update={"tools": []})
     old = [completion("Positive"), completion("Mixed")]
-    assert advisory(case, completion("positive"), old) == {"same_label_as_baseline": '"Positive" -> "positive"'}
+    assert advisory(case, completion("positive"), old) == {"same_label_as_before": '"Positive" -> "positive"'}
     assert advisory(case, completion(" Positive\n"), old) == {}
 
 
@@ -208,7 +206,7 @@ def test_a_changed_label_shows_both_words() -> None:
 def test_a_bare_value_in_place_of_an_object_is_a_change(asked: dict[str, str] | None) -> None:
     case = tool_case().model_copy(update={"tools": [], "response_format": asked})
     old = [completion('{"total": 12}')]
-    assert advisory(case, completion("12"), old) == {"same_values_as_baseline": 'answer: {"total": 12} -> 12'}
+    assert advisory(case, completion("12"), old) == {"same_values_as_before": 'answer: {"total": 12} -> 12'}
 
 
 UNREADABLE = {
@@ -270,11 +268,11 @@ def test_a_code_fence_that_is_gone_is_named(asked: dict[str, str] | None) -> Non
     case = tool_case().model_copy(update={"tools": [], "response_format": asked})
     bare, fenced = completion('{"intent": "refund"}'), completion('```json\n{"intent": "refund"}\n```')
     [(name, detail)] = advisory(case, bare, [fenced] * 3).items()
-    assert name == "code_fence_as_baseline" and "code fence" in detail
+    assert name == "code_fence_as_before" and "code fence" in detail
     for known in ([fenced, bare], [bare], [completion("Sorry?")], []):
-        assert "code_fence_as_baseline" not in advisory(case, bare, known)
-    assert "code_fence_as_baseline" not in advisory(case, fenced, [fenced])
-    assert "code_fence_as_baseline" not in advisory(case, bare, [fenced], Role.BASELINE)
+        assert "code_fence_as_before" not in advisory(case, bare, known)
+    assert "code_fence_as_before" not in advisory(case, fenced, [fenced])
+    assert "code_fence_as_before" not in advisory(case, bare, [fenced], Role.BASELINE)
     call = tool_call("lookup_order", order_id="A-1")
     beside = completion(fenced.text, tool_calls=[call])
     assert advisory(tool_case(), completion(tool_calls=[call]), [beside]) == {}, "the app reads the call"
@@ -285,7 +283,7 @@ def test_a_code_fence_that_begins_in_another_way_is_named() -> None:
     case = tool_case().model_copy(update={"tools": []})
     bare, named = (completion(start + '\n{"intent": "refund"}\n```') for start in ("```", "```json"))
     problems = [
-        advisory(case, new, old).get("code_fence_as_baseline")
+        advisory(case, new, old).get("code_fence_as_before")
         for new, old in ((bare, [named, named]), (named, [bare]), (bare, [named, bare]), (named, [named]))
     ]
     told = "the old model began its code fence with {}, this one with {}"
@@ -336,7 +334,7 @@ def whole_numbers(old: list[Completion], new: list[Completion]) -> dict[str, str
         for answers, role in sides
         for name, answer in zip(names, answers, strict=True)
     ]
-    checks = [check for check in evaluate_all(cases, results, []) if check.check == "whole_numbers_as_baseline"]
+    checks = [check for check in evaluate_all(cases, results, []) if check.check == "whole_numbers_as_before"]
     assert not any(check.passed or check.blocking for check in checks)
     return {check.case_id: check.detail for check in checks}
 

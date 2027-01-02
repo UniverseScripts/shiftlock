@@ -131,9 +131,7 @@ def test_the_reasons_say_what_happened_to_a_request() -> None:
     cut_off = verdict_for([*fine, (completion(GOOD), CUT_OFF)], Thresholds())
     assert "c30 (json_valid)" in cut_off.reasons[0]
     failed = verdict_for([*fine, (completion(GOOD), ANSWERS["server error"])], Thresholds())
-    assert failed.reasons == [
-        "1 of 31 request(s) got no answer from the candidate (c30), e.g. HTTP 500: try again later"
-    ]
+    assert failed.reasons == ["1 of 31 requests got no answer from the new model (c30), e.g. HTTP 500: try again later"]
 
 
 @pytest.mark.parametrize("new", ["good", "bad", "cut off"])
@@ -142,7 +140,7 @@ def test_a_request_without_anything_to_compare_is_named(old: str, new: str) -> N
     fine = [(completion(GOOD), completion(GOOD))] * 30
     verdict = verdict_for([*fine, (ANSWERS[old], ANSWERS[new])], Thresholds())
     assert verdict.decision is Decision.GO
-    assert "not compared: 1 of 31 request(s) that the old model rejected or cut off (c30)" in verdict.reasons
+    assert "not compared: 1 of 31 requests that the old model refused or cut off (c30)" in verdict.reasons
     assert len(verdict.reasons) == 2
     assert not any("not compared" in reason for reason in verdict_for(fine, Thresholds()).reasons)
 
@@ -150,9 +148,9 @@ def test_a_request_without_anything_to_compare_is_named(old: str, new: str) -> N
 @pytest.mark.parametrize(
     ("old", "new", "expected", "reason"),
     [
-        ("call", "call", Decision.GO, "no regressions"),
+        ("call", "call", Decision.GO, "nothing got worse"),
         ("call", "bad", Decision.NO_GO, "json_valid"),
-        ("good", "call", Decision.CONDITIONAL, "2 of 2 request(s) got another value, label or tool call: c0, c1."),
+        ("good", "call", Decision.CONDITIONAL, "2 of 2 requests got another value, label or tool call: c0, c1."),
     ],
 )
 def test_a_request_with_tools_and_a_json_format(old: str, new: str, expected: Decision, reason: str) -> None:
@@ -171,7 +169,7 @@ def test_a_request_with_tools_and_a_json_format(old: str, new: str, expected: De
 def test_a_rejected_request_is_named_once() -> None:
     fine = [(completion(GOOD), completion(GOOD))] * 30
     [reason] = verdict_for([*fine, (completion(GOOD), ANSWERS["rejected"])], Thresholds()).reasons
-    assert "rejected 1 of 31" in reason
+    assert "refused 1 of 31" in reason
 
 
 @pytest.mark.parametrize("called", [True, False])
@@ -320,7 +318,7 @@ def test_shiftlocks_own_token_limit_is_nobodys_fault(old: list[str], new: list[s
     verdict = three_tries({"x": (old, new)}, max_tokens=None)
     assert verdict.decision is LOOK
     [reason] = verdict.reasons
-    assert "1 of 31 request(s) set no token limit" in reason and "(x)" in reason
+    assert "1 of 31 requests had no token limit" in reason and "(x)" in reason
     assert "Raise `max_tokens` in shiftlock.yaml" in reason
 
 
@@ -335,15 +333,15 @@ def test_a_real_break_shows_even_if_another_try_hit_shiftlocks_limit() -> None:
 def test_shiftlocks_limit_is_no_topic_for_a_request_that_the_new_model_refuses(old: list[str]) -> None:
     """The old model did answer it, and nothing at all was checked for it."""
     verdict = three_tries({"x": (old, ["rejected"] * 3)}, max_tokens=None)
-    assert verdict.reasons == ["candidate rejected 1 of 31 request(s) the baseline accepted, e.g. HTTP 400: no"]
+    assert verdict.reasons == ["the new model refused 1 of 31 requests that the old model answered, e.g. HTTP 400: no"]
 
 
 def test_a_refused_request_without_an_old_answer_is_told_once() -> None:
     [refused] = three_tries({"x": (["missing"] * 3, ["rejected"] * 3)}).reasons
-    assert refused == "candidate rejected 1 of 31 request(s), e.g. HTTP 400: no"
+    assert refused == "the new model refused 1 of 31 requests, e.g. HTTP 400: no"
     [refused, alone] = three_tries({"x": (["missing"], ["rejected"]), "y": (["missing"], ["good"])}).reasons
-    assert refused == "candidate rejected 1 of 31 request(s), e.g. HTTP 400: no".replace("31", "32")
-    assert alone.startswith("1 of 32 request(s) have no answer from the old model (y)")
+    assert refused == "the new model refused 1 of 31 requests, e.g. HTTP 400: no".replace("31", "32")
+    assert alone.startswith("1 of 32 requests got no answer from the old model (y)")
 
 
 def test_only_a_limit_of_the_app_can_be_too_low() -> None:
@@ -359,7 +357,7 @@ def test_failing_calls_of_the_new_model_are_not_hidden_behind_the_old_one() -> N
     lost = ["good", "server error", "good"]
     few = three_tries({f"x{number}": (["good"] * 3, lost) for number in range(3)})
     assert few.decision is GO
-    assert "3 of 99 calls to the candidate failed, e.g. HTTP 500: try again later" in few.reasons
+    assert "3 of 99 calls to the new model failed, e.g. HTTP 500: try again later" in few.reasons
     many = three_tries({f"x{number}": (["good"] * 3, lost) for number in range(20)})
     assert many.decision is Decision.INCONCLUSIVE
-    assert "13% of calls to the candidate failed (limit 10%), e.g. HTTP 500: try again later" in many.reasons
+    assert "13% of calls to the new model failed (limit 10%), e.g. HTTP 500: try again later" in many.reasons

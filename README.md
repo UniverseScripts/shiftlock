@@ -2,7 +2,7 @@
 
 Check your app before you switch AI models. shiftlock finds the models in your code and the day each one ends, sends your
 own requests to the old and the new model, and gives one of four verdicts: **go**, **conditional**, **no-go** or
-**inconclusive**. An HTML report shows every case that got worse.
+**inconclusive**. The HTML report groups repeated failures and lists the requests that got worse.
 
 OpenAI [switches off](https://developers.openai.com/api/docs/deprecations) `gpt-4o` and `gpt-4.1` on 14 January 2027. In
 [our recorded test](https://github.com/UniverseScripts/shiftlock/blob/7c86e63e15a6823b091af6e60e0eb6241277655b/recordings/gpt-4.1-run.json),
@@ -13,15 +13,15 @@ try it with yours.
 
 ## Try it in a minute, without a key
 
-With [uv](https://docs.astral.sh/uv/), there is nothing to install:
+Run these with [uv](https://docs.astral.sh/uv/) from your project folder.
 
 ```bash
 uvx shiftlock scan                    # your project: which AI models end when, and what the new ones refuse
 uvx shiftlock health --github me/app  # your GitHub Actions: is the AI refused while the job says "success"?
 ```
 
-Both only read. `health --github` needs GitHub's own program [gh](https://cli.github.com). This is what `scan` says about a
-small demo project:
+Both commands only read. For `health --github`, sign in with [gh](https://cli.github.com) and replace `me/app` with your
+repository. Here is what `scan` printed for a small demo project on 1 January 2027.
 
 ```text
 Shutting down within 90 days:
@@ -48,6 +48,8 @@ shiftlock estimate               # calls, tokens and worst-case cost, no API cal
 export OPENAI_API_KEY=...        # and/or ANTHROPIC_API_KEY
 shiftlock run                    # asks before spending, then prints the verdict
 ```
+
+In `shiftlock.yaml`, `old` names the model you use now and `new` names the one you want to try.
 
 If your Anthropic key isn't scoped to a workspace, set `ANTHROPIC_WORKSPACE_ID` as well. To try it without your own data,
 import [20 invented requests to a support bot](https://github.com/UniverseScripts/shiftlock/blob/main/examples/support-bot.jsonl).
@@ -318,15 +320,15 @@ This sends nothing. The values that it prints come from your data.
 | `json_valid`, `schema_match` | The request had a JSON schema or JSON mode | Blocking |
 | `json_valid` | Only the prompt asks for JSON, and the old model answered with it | Advisory |
 | `tool_calls_valid` | The request offered tools; arguments must match the tool's schema | Blocking |
-| `tool_call_match` | The case has an expected tool call | Blocking |
-| `same_tools_as_baseline` | The request offered tools, with no expected call | Advisory |
-| `same_values_as_baseline` | The answer is JSON or a tool call | Advisory |
-| `same_label_as_baseline` | The old model answered with a label, such as "Positive" | Advisory |
-| `same_structure_as_baseline` | The old model answered with JSON, and parts that were always there are missing | Blocking if it is a total loss or happens often, otherwise advisory |
-| `code_fence_as_baseline` | The old model always put its JSON into a code fence, or always began it with `` ```json ``: your code may look for that | Advisory |
-| `whole_numbers_as_baseline` | The new model writes 48.0 in a field in which the old one only wrote numbers like 48 | Advisory |
-| `stop_words_as_baseline` | A fix removes your stop words, and the new text goes on after one of them | Advisory |
-| `logprobs_as_baseline` | The request asks for `logprobs`, but a fix removes them or the provider has none | Advisory |
+| `tool_call_match` | The request has an expected tool call | Blocking |
+| `same_tools_as_before` | The request offered tools, with no expected call | Advisory |
+| `same_values_as_before` | The answer is JSON or a tool call | Advisory |
+| `same_label_as_before` | The old model answered with a label, such as "Positive" | Advisory |
+| `same_structure_as_before` | The old model answered with JSON, and parts that were always there are missing | Blocking if it is a total loss or happens often, otherwise advisory |
+| `code_fence_as_before` | The old model always put its JSON into a code fence, or always began it with `` ```json ``: your code may look for that | Advisory |
+| `whole_numbers_as_before` | The new model writes 48.0 in a field in which the old one only wrote numbers like 48 | Advisory |
+| `stop_words_as_before` | A fix removes your stop words, and the new text goes on after one of them | Advisory |
+| `logprobs_as_before` | The request asks for `logprobs`, but a fix removes them or the provider has none | Advisory |
 | `contains`, `not_contains`, `regex`, `max_latency_ms`, `max_cost_usd` | You add them in `shiftlock.yaml` | Advisory unless `blocking: true` |
 
 **Every value counts.** The three `same_…` checks compare each new answer with all answers that the old model gave to the
@@ -364,7 +366,7 @@ before the first call and names the ones that it can't use.
 
 ## Retest with a fix
 
-If the new model rejects your requests, name the change you plan to make in `shiftlock.yaml`:
+If the new model refuses your requests, name the change you plan to make in `shiftlock.yaml`:
 
 ```yaml
 fix:
@@ -411,13 +413,13 @@ Completions requests on 25 December 2026, one short request per setting and mode
 
 ## Verdict rules (v1, strict)
 
-1. **no-go:** a blocking check fails more often on the candidate than on the baseline. One case is enough, and with
-   several tries per case (`samples_per_case`, 3 in new configs) one failed try more than the old model had.
-   - A request that the candidate rejects and an answer that it cuts off at your token limit count as failed too.
+1. **no-go:** a blocking check fails more often with the new model than with the old one. One request is enough, and
+   with several tries per request (`samples_per_case`, 3 in new configs) one failed try more than the old model had.
+   - A request that the new model refuses and an answer that it cuts off at your token limit count as failed too.
    - If the old model is gone and left no answer, a failed blocking check counts on its own.
 2. **inconclusive:**
-   - fewer than `min_cases` usable cases (default 20). A case is usable if both models answered it. It isn't if the
-     replies name one and the same model: then a gateway or the provider has redirected one of the two names;
+   - fewer than `min_cases` requests can be compared (default 20). Both models have to answer a request for that, and
+     the replies must not name one and the same model: then a gateway or the provider has redirected one of the two names;
    - or more than `max_error_rate` of the calls to one of the two models failed (default 10%);
    - or nothing was compared: no request has a format, tools, or a `contains` or `regex` rule, and no answer is JSON or a
      label. A `not_contains` rule alone isn't enough, because nearly any text passes it.
@@ -427,7 +429,7 @@ Completions requests on 25 December 2026, one short request per setting and mode
    - a request has no answer from one of the two models, for example because every try ended in a server error, or one
      model answered it for both;
    - a request sets no token limit, and its answer hit the one that shiftlock uses (`max_tokens` in `shiftlock.yaml`).
-4. **go:** none of the above. Every request was compared, except those that never worked: the old model rejected them,
+4. **go:** none of the above. Every request was compared, except those that never worked: the old model refused them,
    or always hit your token limit before it had said anything useful. They are only listed. Longer texts are for you to
    read, and the verdict counts them.
 
