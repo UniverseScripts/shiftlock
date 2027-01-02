@@ -55,15 +55,15 @@ def test_one_model_behind_both_names_is_no_comparison(through) -> None:  # type:
     through(Gateway(base_model="new-model"))
     result = invoke("run", "--yes")
     assert result.exit_code == ExitCode.INCONCLUSIVE, result.output
-    assert "2 of 2 request(s) were answered by one and the same model for both names (new-model)" in result.output
-    assert "rejected or cut off" not in result.output
+    assert "one and the same model answered 2 of 2 requests for both names (new-model)" in result.output
+    assert "refused or cut off" not in result.output
     assert load_decision(None)[1]["verdict"]["cost_change"] is None  # by whose price?
 
 
 def test_a_few_redirected_requests_are_named(through) -> None:  # type: ignore[no-untyped-def]
     through(Gateway(base_model="new-model")).only_for = "a"
     result = invoke("run", "--yes")
-    assert result.exit_code == ExitCode.CONDITIONAL and "1 of 2 request(s)" in result.output, result.output
+    assert result.exit_code == ExitCode.CONDITIONAL and "1 of 2 requests" in result.output, result.output
 
 
 @pytest.mark.parametrize("name", ["new-model", "new-model-2026-10-01", "openai/new-model"])

@@ -284,7 +284,7 @@ def test_some_requests_have_no_known_cost(
     assert provider.calls == []
     Path("shiftlock.yaml").write_text(CONFIG, encoding="utf-8")
     result = runner.invoke(cli.app, ["run", "--yes"])
-    assert "Worst-case cost: unknown (1 request(s) with a file, audio, web search or predicted output: odd-one)" in (
+    assert "Worst-case cost: unknown (1 request with a file, audio, web search or predicted output: odd-one)" in (
         result.output
     )
     assert len(provider.calls) == 4 and "Cost: at most" not in result.output
@@ -316,8 +316,8 @@ def test_ctrl_c_while_saving_says_what_is_missing(workspace: Path, monkeypatch: 
     set_up(monkeypatch, stop_at(3), FIVE)
     result = runner.invoke(cli.app, ["save", "--yes"])
     assert result.exit_code == ExitCode.INCONCLUSIVE, result.output or result.exception
-    assert "Saved 2 answer(s) from old" in result.output
-    assert "3 answer(s) are missing: you stopped it after 2 of 5 calls" in result.output
+    assert "Saved 2 answers from old" in result.output
+    assert "3 answers missing: you stopped it after 2 of 5 calls" in result.output
 
 
 @pytest.mark.parametrize("amount", [".nan", ".inf", "0", "-1"])

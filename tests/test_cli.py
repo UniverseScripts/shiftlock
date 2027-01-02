@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import re
 import sys
 from collections.abc import Callable
 from contextlib import suppress
@@ -12,8 +13,9 @@ import typer
 from typer.testing import CliRunner, Result
 
 from shiftlock import cli, compare
-from shiftlock.domain import CaseResult, Completion, Outcome, Role, TestCase
+from shiftlock.domain import CaseResult, Completion, Decision, Outcome, Role, TestCase
 from shiftlock.errors import ExitCode, ProviderError
+from shiftlock.report import MEANS
 from tests.conftest import LOOKUP_TOOL, FakeProvider, completion, make_config, openai_with_fake_api, tool_call
 
 EXAMPLE = Path(__file__).parent.parent / "examples" / "sample.jsonl"
@@ -40,7 +42,7 @@ def prepare(workspace: Path, monkeypatch: pytest.MonkeyPatch, responder: object 
     config = config.replace("replace-with-current-model-id", "base-model").replace(
         "replace-with-replacement-model-id", "new-model"
     )
-    config = config.replace("max_cost_usd: 5\n", "").replace("min_cases: 20", "min_cases: 2")
+    config = re.sub("max_cost_usd:.*\n", "", config).replace("min_cases: 20", "min_cases: 2")
     Path("shiftlock.yaml").write_text(config, encoding="utf-8")
     result = runner.invoke(cli.app, ["import", str(EXAMPLE)])
     assert result.exit_code == 0, result.output
@@ -61,6 +63,53 @@ def test_end_to_end_no_go_with_escaped_report(workspace: Path, monkeypatch: pyte
     assert (Path(".shiftlock") / ".gitignore").read_text() == "*\n"
 
 
+def test_the_report_speaks_of_the_old_and_the_new_model(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    prepare(workspace, monkeypatch)
+    runner.invoke(cli.app, ["run", "--yes"])
+    html = next(Path(".shiftlock/runs").glob("*/report.html")).read_text(encoding="utf-8")
+    assert not re.search("(?i)baseline|candidate|regression|usable", html)
+    assert "something that works today would stop working" in html and "<dd>4 of 4</dd>" in html
+
+
+def test_what_happens_in_every_try_stands_in_the_report_once(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[str] = []
+
+    def moody(case: TestCase, model: str) -> Completion | ProviderError:
+        if model == "base-model" or case.tools:
+            return answer(case, "base-model")
+        asked.append(case.id)
+        return completion("It is shipping" if asked.count(case.id) < 3 else '{"intent": "no idea"}')
+
+    prepare(workspace, monkeypatch, moody)
+    runner.invoke(cli.app, ["run", "--yes"])
+    html = next(Path(".shiftlock/runs").glob("*/report.html")).read_text(encoding="utf-8")
+    table = html.split("What went wrong")[1]
+    assert table.count("json_valid</code>") == 2, "once for each of the two requests"
+    assert table.count("schema_match</code>") == 4, "no JSON in two tries, a wrong value in the third"
+    assert table.count("2 of 3 tries") == table.count("It is shipping") == 4
+    assert table.count("1 of 3 tries") == table.count("no idea&#34;}") == 4, "not in the schema, and not as before"
+
+
+def test_an_error_text_from_a_provider_is_only_text_in_the_report(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    told = "HTTP 400: `<b>temperature</b>` is <i>deprecated</i>"
+
+    def refuse(case: TestCase, model: str) -> Completion | ProviderError:
+        return completion("yes") if model == "base-model" else ProviderError(told, status_code=400, retryable=False)
+
+    prepare(workspace, monkeypatch, refuse)
+    runner.invoke(cli.app, ["run", "--yes"])
+    html = next(Path(".shiftlock/runs").glob("*/report.html")).read_text(encoding="utf-8")
+    escaped = "<code>&lt;b&gt;temperature&lt;/b&gt;</code> is &lt;i&gt;deprecated&lt;/i&gt;"
+    assert html.count(escaped) == 2, "in the reasons and under what went wrong"
+
+
+@pytest.mark.parametrize("decision", list(Decision))
+def test_the_report_says_what_each_verdict_means(decision: Decision) -> None:
+    assert MEANS[decision].endswith(".")
+
+
 def test_fail_on_controls_exit_code(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     prepare(workspace, monkeypatch)
     assert runner.invoke(cli.app, ["run", "--yes", "--fail-on", "inconclusive"]).exit_code == ExitCode.GO
@@ -69,7 +118,7 @@ def test_fail_on_controls_exit_code(workspace: Path, monkeypatch: pytest.MonkeyP
 def test_estimate_and_report_commands(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     prepare(workspace, monkeypatch)
     estimate = runner.invoke(cli.app, ["estimate"])
-    assert "4 case(s), 24 call(s)" in estimate.output  # 2 models, 3 tries each
+    assert "4 requests, 24 calls" in estimate.output  # 2 models, 3 tries each
     assert "unknown" in estimate.output
     runner.invoke(cli.app, ["run", "--yes"])
     assert "NO-GO" in runner.invoke(cli.app, ["report"]).output
@@ -212,8 +261,8 @@ def test_fix_already_in_the_request_is_a_go(workspace: Path, monkeypatch: pytest
 def test_verdict_names_settings_that_were_not_tested(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     result = run_against_strict_model(workspace, monkeypatch, {"stream": True})
     assert result.exit_code == ExitCode.GO, result.output
-    assert "not tested: stream (2 case(s))" in result.output
-    assert "not tested: stream (2 case(s))" in runner.invoke(cli.app, ["report"]).output
+    assert "not tested: stream (2 requests)" in result.output
+    assert "not tested: stream (2 requests)" in runner.invoke(cli.app, ["report"]).output
 
 
 FIX = "fix:\n  set: {reasoning_effort: none}\n"
@@ -263,21 +312,23 @@ def test_run_with_a_fix_gives_two_verdicts_and_todays_decides_the_exit_code(
     html = (run_directory / "report.html").read_text(encoding="utf-8")
     today, with_fix = html.split("With your fix")
     assert "As you send it now" in today
-    assert today.count("request_rejected") == 2, "each rejected request is listed once, not once per try"
+    for name in ("0", "1"):
+        assert today.count(f"<code>{name}</code>") == 1, "each refused request is listed once, not once per try"
+    assert today.count("request_rejected") == 1, "both were refused for the same reason"
     assert "request_rejected" not in with_fix
 
 
 def test_run_without_a_fix_suggests_the_documented_one(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     result = run_with_fix(workspace, monkeypatch, "", candidate="gpt-6-luna")
     assert "Verdict: NO-GO" in result.output
-    assert "documented fix to try" in result.output
+    assert "fix to try: add `fix: " in result.output and "It covers tools. Documented here: https://" in result.output
     assert "set: {reasoning_effort: none}" in result.output
 
 
 def test_run_with_a_fix_that_is_not_enough_suggests_the_rest(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     result = run_with_fix(workspace, monkeypatch, "fix: {set: {verbosity: low}}", candidate="gpt-6-luna")
     today, with_fix = result.output.split("With your fix")
-    assert "documented fix to try" not in today
+    assert "fix to try" not in today
     assert "change it to `fix: {set: {reasoning_effort: none, verbosity: low}}`" in with_fix
 
 

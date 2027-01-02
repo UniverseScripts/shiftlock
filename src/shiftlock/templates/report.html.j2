@@ -1,77 +1,116 @@
-{% macro answer(completion) %}<td>{% if completion and completion.outcome.value == "missing" %}<span class="muted">{{ completion.error or "No answer from the old model" }}</span>{% endif %}<pre>{% if completion %}{{ completion.text or "" }}{% for call in completion.tool_calls %}
-{{ call.name }}({{ call.raw_arguments }}){% endfor %}{% endif %}</pre></td>{% endmacro -%}
+{% macro wrapped(text) %}{% for part in text|fields %}<span>{{ part }}</span>{% endfor %}{% endmacro -%}
+{% macro answer(completion, model) %}<td data-of="{{ model }}">{% if completion and completion.outcome.value == "missing" %}<p class="soft">{{ completion.error or "No answer from the old model" }}</p>{% elif not completion or not (completion.text or completion.tool_calls) %}<p class="soft">No answer</p>{% endif %}<pre>{% if completion %}{{ wrapped(completion.text or "") }}{% for call in completion.tool_calls %}
+{{ wrapped(call.name ~ "(" ~ call.raw_arguments ~ ")") }}{% endfor %}{% endif %}</pre></td>{% endmacro -%}
+{% macro told(text) %}{% for piece in text|pieces %}{% if loop.index0 % 2 %}<code>{{ piece }}</code>{% else %}{{ piece }}{% endif %}{% endfor %}{% endmacro -%}
+{% macro change(value, unknown) %}{{ "%+.0f%%"|format(value * 100) if value is not none else unknown }}{% endmacro -%}
+{% macro share(value) %}{{ "%.1f%%"|format(value * 100) if value is not none else "nothing to check" }}{% endmacro -%}
+{% set old = decision.baseline.model %}{% set new = decision.candidate.model -%}
 <!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
-<title>shiftlock report {{ decision.run_id }}</title>
+<title>{{ old }} → {{ new }}: {{ sections[0].verdict.decision.value }}</title>
 <style>
-  body { font: 14px/1.5 system-ui, sans-serif; margin: 24px auto; max-width: 1100px; padding: 0 16px; color: #1f2933; }
-  h1 { font-size: 22px; } h2 { font-size: 19px; margin-top: 36px; } h3 { font-size: 17px; margin-top: 28px; }
-  .verdict { display: inline-block; padding: 4px 12px; border-radius: 4px; font-weight: 700; text-transform: uppercase; }
-  .go { background: #e8f5e9; color: #1b5e20; } .conditional { background: #fff8e1; color: #8a5300; }
-  .no-go { background: #ffebee; color: #b71c1c; } .inconclusive { background: #eceff1; color: #37474f; }
-  table { border-collapse: collapse; width: 100%; } th, td { border: 1px solid #cbd2d9; padding: 6px 8px; text-align: left; vertical-align: top; }
-  th { background: #f5f7fa; } pre { white-space: pre-wrap; word-break: break-word; margin: 0; max-height: 240px; overflow: auto; font-size: 12px; }
-  .muted { color: #616e7c; }
+  :root { --ink: #13233f; --soft: #52627a; --line: #d5dce4; --go: #157a41; --conditional: #8a5300; --no-go: #b92b12; --inconclusive: #4b5a6b; }
+  * { box-sizing: border-box; margin: 0; }
+  body { font: 16px/1.55 "Public Sans", system-ui, sans-serif; color: var(--ink); background: #e9edf1; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 14px max(20px, calc((100vw - 1120px) / 2)); color: #f3f1ea; background: #363b43; border-bottom: 5px solid #ffc20e; }
+  header svg { height: 24px; fill: currentColor; } header b { font-size: 19px; letter-spacing: -.01em; } header span { margin-left: auto; font-size: 14px; opacity: .8; }
+  main { max-width: 1160px; margin: 0 auto; padding: 44px 20px 72px; }
+  h1 { max-width: 22em; font-size: clamp(28px, 4vw, 42px); line-height: 1.12; letter-spacing: -.02em; text-wrap: balance; }
+  h2 { font-size: 23px; line-height: 1.25; letter-spacing: -.01em; } h3 { margin: 40px 0 12px; font-size: 18px; }
+  p { max-width: 65ch; text-wrap: pretty; } .soft { color: var(--soft); } h1 + .soft { margin-top: 10px; }
+  section { margin-top: 32px; padding: 30px clamp(18px, 3vw, 36px) 36px; background: #fff; border-radius: 14px; box-shadow: 0 1px 2px #13233f1a, 0 10px 26px -14px #13233f40; }
+  .verdict { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin: 14px 0 20px; max-width: none; font-size: 19px; font-weight: 600; } h2:empty { display: none; }
+  .verdict b { padding: 5px 15px 6px; color: #fff; border-radius: 8px; font-size: 22px; letter-spacing: .01em; text-transform: uppercase; background: var(--inconclusive); }
+  .go b { background: var(--go); } .conditional b { background: var(--conditional); } .no-go b { background: var(--no-go); }
+  ul { max-width: 94ch; padding-left: 20px; } li { margin: 7px 0; padding-left: 4px; overflow-wrap: break-word; } p code, li code { padding: 1px 4px; background: #eef1f5; border-radius: 4px; }
+  .group { padding: 14px 0 16px; border-top: 1px solid var(--line); } .group p { max-width: 94ch; overflow-wrap: anywhere; } .group p + p { margin-top: 5px; } .names code { padding: 0; background: none; } .group + table { margin-top: 26px; } .name { width: 17%; } .check { width: 29%; } li::marker { color: var(--soft); }
+  dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 0 40px; } dl div { display: flex; justify-content: space-between; gap: 20px; padding: 9px 0; border-bottom: 1px solid var(--line); } dd { text-align: right; font-weight: 650; font-variant-numeric: tabular-nums; }
+  code, pre { font-family: "JetBrains Mono", ui-monospace, Consolas, monospace; font-size: 13px; } h1 code { font-size: .86em; white-space: nowrap; }
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; } th, td { padding: 12px 22px 12px 0; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; } thead th { padding-top: 0; font-size: 14px; color: var(--soft); }
+  th .soft { font-weight: 500; } pre { max-height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; } pre span { display: inline-block; max-width: 100%; } td p { font-size: 15px; } td p + p { margin-top: 4px; }
+  footer { max-width: 1160px; margin: 0 auto; padding: 0 20px 48px; font-size: 14px; color: var(--soft); } footer p + p { margin-top: 4px; }
+  @media (max-width: 720px) { table, tbody, tr, th, td { display: block; width: auto; } thead { display: none; } tr { padding: 14px 0; border-bottom: 1px solid var(--line); } th, td { padding: 4px 0; border: 0; } td[data-of]::before { content: attr(data-of); display: block; margin-top: 8px; font-size: 13px; font-weight: 650; color: var(--soft); } header span { margin-left: 0; width: 100%; } }
+  @media print { body, section { background: #fff; box-shadow: none; } pre { max-height: none; } }
 </style>
 </head>
 <body>
-<h1>Can you switch from <code>{{ decision.baseline.model }}</code> to <code>{{ decision.candidate.model }}</code>?</h1>
-{% if old_answers %}<p class="muted">{{ old_answers }}</p>
-{% endif %}{% for section in sections %}{% set verdict = section.verdict %}{% set failures = section.failures %}
-{% if section.title %}<h2>{{ section.title }}</h2>
-{% endif %}<p><span class="verdict {{ verdict.decision.value }}">{{ verdict.decision.value }}</span></p>
-<ul>{% for reason in verdict.reasons %}<li>{{ reason }}</li>{% endfor %}</ul>
+<header>
+  <svg viewBox="0 0 32 36" aria-hidden="true"><path d="M6 15V11a10 10 0 0 1 20 0v4h-4V11a6 6 0 0 0-12 0v4zM1 22v-5a4 4 0 0 1 4-4h22a4 4 0 0 1 4 4v5h-9.5L16 16.5 10.5 22zM1 23.5h8L8 24.5h5V30h6v-5.5h5l-1-1h8V31a4 4 0 0 1-4 4H5a4 4 0 0 1-4-4z"/></svg>
+  <b>shiftlock</b>
+  <span>{{ decision.created_at[:16]|replace("T", ", ") }} UTC</span>
+</header>
+<main>
+<h1>Can you switch from <code>{{ old }}</code> to <code>{{ new }}</code>?</h1>
+{% if old_answers %}<p class="soft">{{ old_answers }}</p>
+{% endif %}{% for section in sections %}{% set verdict = section.verdict %}
+<section>
+<h2>{{ section.title }}</h2>
+<p class="verdict {{ verdict.decision.value }}"><b>{{ verdict.decision.value }}</b> {{ means[verdict.decision] }}</p>
+<ul>{% for reason in verdict.reasons %}<li>{{ told(reason) }}</li>{% endfor %}</ul>
 
-<h3>Summary</h3>
-<table>
-  <tr><th>Usable cases</th><td>{{ verdict.usable_cases }} of {{ verdict.total_cases }}</td></tr>
-  <tr><th>Check pass rate (baseline / candidate)</th><td>{{ "%.1f%%"|format(verdict.baseline_pass_rate * 100) if verdict.baseline_pass_rate is not none else "n/a" }} / {{ "%.1f%%"|format(verdict.candidate_pass_rate * 100) if verdict.candidate_pass_rate is not none else "n/a" }}</td></tr>
-  <tr><th>Blocking regressions</th><td>{{ verdict.regressions|length }}</td></tr>
-  <tr><th>Advisory regressions</th><td>{{ verdict.advisory_regressions|length }}</td></tr>
-  <tr><th>Cost change</th><td>{{ "%+.0f%%"|format(verdict.cost_change * 100) if verdict.cost_change is not none else "unknown (no price or no token counts)" }}</td></tr>
-  <tr><th>Median latency change</th><td>{{ "%+.0f%%"|format(verdict.latency_change * 100) if verdict.latency_change is not none else "n/a" }}</td></tr>
-  <tr><th>Provider error rate</th><td>{{ "%.1f%%"|format(verdict.error_rate * 100) }}</td></tr>
-  {% if decision.stopped %}<tr><th>Stopped early</th><td>{{ decision.stopped }}</td></tr>{% endif %}
-  {% if decision.spent_usd is not none %}<tr><th>Cost, at most</th><td>${{ "%.4f"|format(decision.spent_usd) }}</td></tr>{% endif %}
-</table>
+<h3>In numbers</h3>
+<dl>
+  <div><dt>Requests compared</dt><dd>{{ verdict.usable_cases }} of {{ verdict.total_cases }}</dd></div>
+  <div><dt>Checks passed by the old model</dt><dd>{{ share(verdict.baseline_pass_rate) }}</dd></div>
+  <div><dt>Checks passed by the new model</dt><dd>{{ share(verdict.candidate_pass_rate) }}</dd></div>
+  <div><dt>Blocking problems</dt><dd>{{ verdict.regressions|length }}</dd></div>
+  <div><dt>Advisory problems</dt><dd>{{ verdict.advisory_regressions|length }}</dd></div>
+  <div><dt>Cost, new against old</dt><dd>{{ change(verdict.cost_change, "unknown (no price or no token counts)") }}</dd></div>
+  <div><dt>Median time, new against old</dt><dd>{{ change(verdict.latency_change, "unknown") }}</dd></div>
+  <div><dt>Calls lost to outages or rate limits</dt><dd>{{ share(verdict.error_rate) }}</dd></div>
+  {% if decision.stopped %}<div><dt>Stopped early</dt><dd>{{ decision.stopped }}</dd></div>{% endif %}
+  {% if decision.spent_usd is not none %}<div><dt>This check cost at most</dt><dd>${{ "%.4f"|format(decision.spent_usd) }}</dd></div>{% endif %}
+</dl>
 
-<h3>Candidate failures</h3>
-{% if failures %}
+<h3>What went wrong</h3>
+{% if not section.unanswered and not section.failures %}<p>Nothing.</p>
+{% endif %}{% for group in section.unanswered %}
+<div class="group">
+  <p><b>{{ "Refused" if group.refused else "No answer" }}: {{ group.requests|length }} of {{ verdict.total_cases }}</b> <span class="soft"><code>{{ "request_rejected" if group.refused else "no_answer" }}</code>, {{ "blocking" if group.refused else "advisory" }}</span></p>
+  <p>{{ told(group.error) }}</p>
+  <p class="names">{% for name in group.requests %}<code>{{ name }}</code>{{ ", " if not loop.last }}{% endfor %}</p>
+</div>
+{% endfor %}{% if section.failures %}
 <table>
-  <tr><th>Case</th><th>Check</th><th>Detail</th><th>Baseline output</th><th>Candidate output</th></tr>
-  {% for failure in failures %}
+  <thead><tr><th class="name">Request</th><th class="check">Check</th><th>{{ old }}</th><th>{{ new }}</th></tr></thead>
+  <tbody>
+  {% for failure in section.failures %}
   <tr>
-    <td>{{ failure.case_id }}{% if failure.sample %} #{{ failure.sample }}{% endif %}</td>
-    <td>{{ failure.check }}<br><span class="muted">{{ "blocking" if failure.blocking else "advisory" }}</span></td>
-    <td>{{ failure.detail }}</td>
-    {{ answer(failure.baseline) }}
-    {{ answer(failure.candidate) }}
+    <th scope="row">{{ failure.case_id }}{% if decision.samples_per_case > 1 %}<p class="soft">{{ failure.tries }} of {{ decision.samples_per_case }} tries</p>{% endif %}</th>
+    <td><code>{{ failure.check }}</code><p class="soft">{{ "blocking" if failure.blocking else "advisory" }}</p><p>{{ failure.detail }}</p></td>
+    {{ answer(failure.baseline, old) }}
+    {{ answer(failure.candidate, new) }}
   </tr>
   {% endfor %}
+  </tbody>
 </table>
-{% else %}
-<p>None.</p>
 {% endif %}
 {% if section.unread %}
 <h3>Answers to read yourself</h3>
 <p>No check reads the wording of these answers. Compare them here, or add a rule under <code>checks:</code> in <code>shiftlock.yaml</code>.</p>
 <table>
-  <tr><th>Case</th><th>Baseline output</th><th>Candidate output</th></tr>
+  <thead><tr><th class="name">Request</th><th>{{ old }}</th><th>{{ new }}</th></tr></thead>
+  <tbody>
   {% for pair in section.unread %}
   <tr>
-    <td>{{ pair.case_id }}</td>
-    {{ answer(pair.baseline) }}
-    {{ answer(pair.candidate) }}
+    <th scope="row">{{ pair.case_id }}</th>
+    {{ answer(pair.baseline, old) }}
+    {{ answer(pair.candidate, new) }}
   </tr>
   {% endfor %}
+  </tbody>
 </table>
 {% endif %}
+</section>
 {% endfor %}
-
-<p class="muted">Run {{ decision.run_id }} · shiftlock {{ decision.shiftlock_version }} · verdict rules {{ sections[0].verdict.rule_version }} · {{ decision.created_at }}. This report contains your prompt outputs; keep it private.</p>
+</main>
+<footer>
+<p>This page holds your app's requests and answers. Keep it private.</p>
+<p>Run {{ decision.run_id }} · shiftlock {{ decision.shiftlock_version }} · verdict rules {{ sections[0].verdict.rule_version }}</p>
+</footer>
 </body>
 </html>

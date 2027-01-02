@@ -15,6 +15,7 @@ from shiftlock.retirements import load_retirements
 from shiftlock.scan import Found, Scan, Status, is_for_chat
 from shiftlock.security import API_KEY_VARIABLES, clean
 from shiftlock.verdict import name_some
+from shiftlock.words import count, listed
 
 SCAN_HEADINGS = {
     Status.ENDED: "Already shut down (these calls fail)",
@@ -38,7 +39,7 @@ def shorten(names: list[str], shown: int = NAMES_SHOWN) -> str:
 
 
 def scan_summary(result: Scan, models: list[Found], today: date, days: int, places_shown: int = NAMES_SHOWN) -> str:
-    lines = [f"Scanned {result.files} file(s): {len(models)} AI model(s) found"]
+    lines = [f"Scanned {count(result.files, 'file')}: {count(len(models), 'AI model')} found"]
     for status, heading in SCAN_HEADINGS.items():
         group = [item for item in models if item.status is status]
         if group:
@@ -65,7 +66,7 @@ def scan_summary(result: Scan, models: list[Found], today: date, days: int, plac
         lines.append(f"Not opened: {count(sum(result.other_types.values()), 'file')} of other types ({shorten(types)})")
     if result.env_files:
         lines.append(
-            f"Skipped {result.env_files} .env file(s): shiftlock never opens them. Check the model names there."
+            f"Skipped {count(result.env_files, '.env file')}: shiftlock never opens those. Check the model names there."
         )
 
     checked = min(retirement.checked for retirement in load_retirements().values())
@@ -116,8 +117,7 @@ def refused_lines(refused: list[Refused], places_shown: int) -> list[str]:
         models_with.setdefault("\n".join(parts), []).append(model)
     lines = []
     for text, models in models_with.items():
-        names = " and ".join(filter(None, [", ".join(models[:-1]), models[-1]]))
-        lines += [f"\nSettings in your calls that {names} refuse{'s' if len(models) == 1 else ''}:", text]
+        lines += [f"\nSettings in your calls that {listed(models)} refuse{'s' if len(models) == 1 else ''}:", text]
     return lines
 
 
@@ -156,10 +156,6 @@ def map_summary(checked: CheckedMap) -> str:
         "\nshiftlock checked that these lines exist and hold those words, not whether the explanations are right."
     )
     return "\n".join(text)
-
-
-def count(number: int, thing: str) -> str:
-    return f"{number} {thing}{'' if number == 1 else 's'}"
 
 
 def shutdown(model: Found) -> str:
@@ -207,17 +203,19 @@ def estimate_summary(plan: Plan) -> str:
         cost = "unknown (no price data for {})".format(", ".join(estimate.unpriced_models))
     else:
         requests = estimate.unknown_requests
-        cost = f"unknown ({len(requests)} request(s) with {UNKNOWN_COST}: {name_some(requests)})"
-    count, model = plan.saved_answers, plan.config.baseline.model
-    saved = f"{count} answer(s) from {model} are saved already and cost nothing\n" if count else ""
+        cost = f"unknown ({count(len(requests), 'request')} with {UNKNOWN_COST}: {name_some(requests)})"
+    saved = ""
+    if plan.saved_answers:
+        saved = f"Saved already and free: {count(plan.saved_answers, 'answer')} from {plan.config.baseline.model}\n"
     not_sent = ""
     for model, reasons in plan.not_sent.items():
-        not_sent += f"\n{len(reasons)} request(s) can't be sent to {model} and stay untested there:"
+        stay = "it stays" if len(reasons) == 1 else "they stay"
+        not_sent += f"\n{count(len(reasons), 'request')} can't be sent to {model}, so {stay} untested there:"
         not_sent += "".join(f"\n  - {case_id}: {reason}" for case_id, reason in list(reasons.items())[:MAX_NOT_SENT])
         if (more := len(reasons) - MAX_NOT_SENT) > 0:
             not_sent += f"\n  - and {more} more"
     return (
-        f"{len(plan.cases)} case(s), {estimate.calls} call(s)\n{saved}"
+        f"{count(len(plan.cases), 'request')}, {count(estimate.calls, 'call')}\n{saved}"
         f"~{estimate.input_tokens:,} input tokens, up to {estimate.max_output_tokens:,} output tokens\n"
         f"Worst-case cost: {cost}{not_sent}"
     )
@@ -269,7 +267,7 @@ def health_summary(comparisons: list[Comparison], models: list[str], left_out: l
         best = max(comparisons, key=lambda item: (min(item.before, item.after), item.before))
         if best.after:
             lines.append(
-                f"{best.after} record(s) since then and {best.before} before, by {best.table.dated_by}. "
+                f"{count(best.after, 'record')} since then and {best.before} before, by {best.table.dated_by}. "
                 f"A comparison needs at least {MIN_RECORDS} on each side, within a year."
             )
         else:
@@ -277,8 +275,8 @@ def health_summary(comparisons: list[Comparison], models: list[str], left_out: l
             if best.repeats:
                 nothing, question = "Nothing new", "Does the AI step still run?"
             lines.append(
-                f"{nothing} was saved since then, after {best.before} record(s) in the {best.days_before} days before, "
-                f"by {best.table.dated_by}. {question}"
+                f"{nothing} was saved since then, after {count(best.before, 'record')} in the {best.days_before} days "
+                f"before, by {best.table.dated_by}. {question}"
             )
         lines += [line.strip() for line in missing(best)]
     elif any(item.alarms for item in compared):
@@ -313,7 +311,7 @@ def what_changed(item: Comparison) -> list[str]:
             lines.append(f"  {title}: {shorten(shown)}")
     if item.fields and not item.alarms:
         nothing = "Nothing else" if lines else "Nothing"
-        lines.append(f"  {nothing} went empty or took over in {item.fields} field(s).")
+        lines.append(f"  {nothing} went empty or took over in {count(item.fields, 'field')}.")
     if item.dates:
         names = shorten([clean(prefix + name) for name in item.dates])
         lines.append(
@@ -336,7 +334,7 @@ def what_changed(item: Comparison) -> list[str]:
 def missing(item: Comparison) -> list[str]:
     lines = []
     if item.table.undated:
-        lines.append(f"  {item.table.undated} record(s) have no date, so they were left out.")
+        lines.append(f"  Left out: {count(item.table.undated, 'record')} without a date.")
     if item.repeats:
         copies = f"{item.repeats} more since then had been saved on an earlier day{item.same}"
         lines.append(f"  {copies}, so they were left out.")

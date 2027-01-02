@@ -331,7 +331,7 @@ def test_an_answer_that_a_filter_broke_off_is_no_whole_answer(tmp_path: Path) ->
 def test_results_of_another_batch_are_not_taken_for_these_requests(tmp_path: Path) -> None:
     requests = write_lines(tmp_path / "in.jsonl", [{"custom_id": "a", "body": BODY}, {"custom_id": "b", "body": BODY}])
     other = [{"custom_id": name, "response": {"status_code": 200, "body": ANSWER}} for name in ("x", "y")]
-    with pytest.raises(SuiteImportError, match="none of the 2 request"):
+    with pytest.raises(SuiteImportError, match="has its answer in"):
         import_openai_jsonl(requests, write_lines(tmp_path / "out.jsonl", other))
     partly = [other[0], {"custom_id": "a", "response": {"status_code": 200, "body": ANSWER}}]
     [note] = import_openai_jsonl(requests, write_lines(tmp_path / "out.jsonl", partly)).notes

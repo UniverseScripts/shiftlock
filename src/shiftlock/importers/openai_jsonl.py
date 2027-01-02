@@ -80,9 +80,7 @@ def import_openai_jsonl(path: Path, answers: Path | None = None) -> ImportResult
         result.cases.append(case)
     unclaimed = len(responses.keys() - ids)
     if unclaimed and unclaimed == len(responses):
-        raise SuiteImportError(
-            f"none of the {len(ids)} request(s) in {path} has its answer in {answers}: no custom_id is in both files"
-        )
+        raise SuiteImportError(f"no request in {path} has its answer in {answers}: no custom_id is in both files")
     if unclaimed:
         result.notes.append(f"{unclaimed} of {len(responses)} answers in {answers} belong to no request in {path}")
     return result

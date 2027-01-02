@@ -10,8 +10,8 @@ from shiftlock.errors import ConfigError
 CONFIG = """\
 version: 1
 suite: suite.jsonl
-baseline: {provider: openai, model: old-model}
-candidate: {provider: openai, model: new-model}
+old: {provider: openai, model: old-model}
+new: {provider: openai, model: new-model}
 """
 
 
@@ -57,6 +57,21 @@ def test_a_file_in_another_encoding_is_named(encoding: str, tmp_path: Path) -> N
         load_config(path)
     path.write_text(CONFIG + "# für später\n", encoding="utf-8-sig")
     assert load_config(path).baseline.model == "old-model"
+
+
+def test_the_file_says_old_and_new_and_so_does_an_error_in_it(tmp_path: Path) -> None:
+    path = tmp_path / "shiftlock.yaml"
+    assert "\nold:\n" in TEMPLATE and "\nnew:\n" in TEMPLATE
+    path.write_text(CONFIG.replace("new: {", "next: {"), encoding="utf-8")
+    with pytest.raises(ConfigError, match="new: Field required"):
+        load_config(path)
+
+
+def test_a_file_with_the_earlier_names_still_works(tmp_path: Path) -> None:
+    path = tmp_path / "shiftlock.yaml"
+    path.write_text(CONFIG.replace("old: {", "baseline: {").replace("new: {", "candidate: {"), encoding="utf-8")
+    config = load_config(path)
+    assert (config.baseline.model, config.candidate.model) == ("old-model", "new-model")
 
 
 def test_long_answers_fit_into_the_limit_for_requests_that_set_none(tmp_path: Path) -> None:

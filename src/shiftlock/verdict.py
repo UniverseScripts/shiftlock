@@ -26,13 +26,14 @@ from shiftlock.domain import (
     Verdict,
     is_rejection,
 )
+from shiftlock.words import count, part
 
 MAX_NAMED_FAILURES = 3
-ANOTHER_ANSWER = {"same_label_as_baseline", "same_tools_as_baseline", "same_values_as_baseline"}
+ANOTHER_ANSWER = {"same_label_as_before", "same_tools_as_before", "same_values_as_before"}
 FOR_YOUR_CODE = {
     STOP_WORDS: "got an answer that goes on after one of your stop words, because the new model doesn't get them: {}. "
     "Cut the text there in your code",
-    LOGPROBS: "ask for logprobs, and the new model gives none: {}. Does your code read them?",
+    LOGPROBS: "asked for logprobs, and the new model gives none: {}. Does your code read them?",
 }
 Measure = Callable[[list[CaseResult]], float | None]
 
@@ -118,39 +119,39 @@ def decide(
             if result.role is Role.CANDIDATE and result.completion.error
         )
         answered = {one.case_id for one in results if one.role is Role.BASELINE and is_reply(one.completion)}
-        accepted = " the baseline accepted" if rejected <= answered else ""
-        reasons.append(f"candidate rejected {len(rejected)} of {len(cases)} request(s){accepted}, e.g. {example}")
+        accepted = " that the old model answered" if rejected <= answered else ""
+        refused = part(len(rejected), len(cases), "request")
+        reasons.append(f"the new model refused {refused}{accepted}, e.g. {example}")
     if failed_checks:
+        worse = count(len(failed_checks), "blocking check")
         reasons.append(
-            f"{len(failed_checks)} blocking check(s) failed more often on the candidate than on the baseline: "
-            + name_some(failed_checks)
+            f"{worse} failed more often with the new model than with the old one: {name_some(failed_checks)}"
         )
     if failed_alone:
-        reasons.append(
-            f"{len(failed_alone)} blocking check(s) failed on the candidate, with no old answer to compare: "
-            + name_some(failed_alone)
-        )
+        wrong = count(len(failed_alone), "blocking check")
+        reasons.append(f"{wrong} failed with the new model, with no old answer to compare: {name_some(failed_alone)}")
     if by_one_model:
         reasons.append(
-            f"{len(by_one_model)} of {len(cases)} request(s) were answered by one and the same model for both names "
-            f"({', '.join(sorted(set(by_one_model.values())))}), so they compare nothing"
+            f"one and the same model answered {part(len(by_one_model), len(cases), 'request')} for both names "
+            f"({', '.join(sorted(set(by_one_model.values())))}), so nothing was compared there"
         )
     if cut_off_by_us:
         reasons.append(
-            f"{len(cut_off_by_us)} of {len(cases)} request(s) set no token limit and hit the one that shiftlock uses "
+            f"{part(len(cut_off_by_us), len(cases), 'request')} had no token limit and hit the one that shiftlock uses "
             f"({name_some(sorted(cut_off_by_us))}). Raise `max_tokens` in shiftlock.yaml to compare them"
         )
     if lost := sorted(untested - cut_off_by_us):
         reasons.append(
-            f"{len(lost)} of {len(cases)} request(s) got no answer from the candidate {name_lost(lost, new)}"
+            f"{part(len(lost), len(cases), 'request')} got no answer from the new model {name_lost(lost, new)}"
         )
     if alone := sorted(unanswered - cut_off_by_us - rejected):
         reasons.append(
-            f"{len(alone)} of {len(cases)} request(s) have no answer from the old model {name_lost(alone, old)}. "
+            f"{part(len(alone), len(cases), 'request')} got no answer from the old model {name_lost(alone, old)}. "
             "Only the format and your own rules were checked for them"
         )
     if len(usable) < thresholds.min_cases:
-        reasons.append(f"only {len(usable)} usable case(s); at least {thresholds.min_cases} are needed")
+        compared_now = count(len(usable), "request")
+        reasons.append(f"only {compared_now} can be compared, and a verdict needs at least {thresholds.min_cases}")
     if usable and not compared:
         reasons.append(
             "nothing was compared: no request has a format, tools or a rule on what its answer must hold, "
@@ -159,7 +160,8 @@ def decide(
     if error_rate > thresholds.max_error_rate:
         lost_call = next(one for one in results if one.role is worst and is_passing_error(one.completion))
         reasons.append(
-            f"{error_rate:.0%} of calls to the {worst.value} failed (limit {thresholds.max_error_rate:.0%}), "
+            f"{error_rate:.0%} of calls to the {'old' if worst is Role.BASELINE else 'new'} model failed "
+            f"(limit {thresholds.max_error_rate:.0%}), "
             f"e.g. {lost_call.completion.error}"
         )
     concerned: dict[str, list[str]] = defaultdict(list)
@@ -168,15 +170,15 @@ def decide(
         concerned[check_name].append(case_id)
     if changed := sorted({case_id for check_name in ANOTHER_ANSWER for case_id in concerned[check_name]}):
         reasons.append(
-            f"{len(changed)} of {len(cases)} request(s) got another value, label or tool call: {name_some(changed)}. "
+            f"{part(len(changed), len(cases), 'request')} got another value, label or tool call: {name_some(changed)}. "
             "The report shows the old and the new ones"
         )
     for check_name, told in FOR_YOUR_CODE.items():
         if names_of := concerned[check_name]:
-            reasons.append(f"{len(names_of)} of {len(cases)} request(s) {told.format(name_some(names_of))}")
+            reasons.append(f"{part(len(names_of), len(cases), 'request')} {told.format(name_some(names_of))}")
     told_already = ANOTHER_ANSWER | FOR_YOUR_CODE.keys()
     if others := [failure for failure in advisory_regressions if failure.rpartition(": ")[2] not in told_already]:
-        reasons.append(f"{len(others)} advisory check(s) regressed: {name_some(others)}")
+        reasons.append(f"{count(len(others), 'advisory check')} failed more often: {name_some(others)}")
     if cost_change is not None and cost_change > thresholds.max_cost_increase:
         reasons.append(f"cost up {cost_change:.0%} (limit {thresholds.max_cost_increase:.0%})")
     if latency_change is not None and latency_change > thresholds.max_latency_increase:
@@ -193,17 +195,17 @@ def decide(
         changes = {"cost": cost_change, "latency": latency_change}
         known = [name for name, change in changes.items() if change is not None]
         within = f", and {' and '.join(known)} {'are' if len(known) > 1 else 'is'} within limits" if known else ""
-        reasons.append(f"no regressions{within}")
+        reasons.append(f"nothing got worse{within}")
     asked = [result for result in results if result.role is Role.CANDIDATE]
     failed_calls = [
         result for result in asked if is_passing_error(result.completion) and result.case_id not in untested
     ]
     if failed_calls and error_rate <= thresholds.max_error_rate:
         error = failed_calls[0].completion.error
-        reasons.append(f"{len(failed_calls)} of {len(asked)} calls to the candidate failed, e.g. {error}")
+        reasons.append(f"{part(len(failed_calls), len(asked), 'call')} to the new model failed, e.g. {error}")
     if nothing_to_lose := sorted(set(names) - usable - rejected - untested - by_one_model.keys()):
         reasons.append(
-            f"not compared: {len(nothing_to_lose)} of {len(cases)} request(s) that the old model rejected or cut off "
+            f"not compared: {part(len(nothing_to_lose), len(cases), 'request')} that the old model refused or cut off "
             f"({name_some(nothing_to_lose)})"
         )
 

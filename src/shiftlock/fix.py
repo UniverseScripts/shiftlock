@@ -11,6 +11,7 @@ from shiftlock.checks import has_to_call
 from shiftlock.config import TOKEN_LIMITS, FixConfig
 from shiftlock.domain import TestCase
 from shiftlock.errors import ConfigError
+from shiftlock.words import count, listed
 
 GPT_6_GUIDE = "https://developers.openai.com/api/docs/guides/latest-model/gpt-6-astra"
 REASONING_GUIDE = "https://developers.openai.com/api/docs/guides/reasoning"
@@ -42,6 +43,8 @@ class KnownRefusal:
 class Suggestion:
     fix: FixConfig | None
     """The whole fix, including what the user planned already. None if there is nothing to add to it."""
+    covers: list[str]
+    """The refused settings that it takes care of."""
     sources: list[str]
     undocumented: list[str]
     dead_ends: list[str]
@@ -56,14 +59,17 @@ class Suggestion:
         change = {name: value for name, value in self.fix.model_dump().items() if value}
         line = yaml.safe_dump({"fix": change}, default_flow_style=True, width=1000).strip()[1:-1]
         action = f"change it to `{line}` in" if self.completes_a_fix else f"add `{line}` to"
-        kind, notes = "documented fix to try", list(self.sources)
-        if self.undocumented:
-            notes.append(f"not documented, seen in our own test: {', '.join(self.undocumented)}")
+        told = [f"fix to try: {action} shiftlock.yaml and run again"]
+        if self.covers:
+            told.append(f"It covers {listed(self.covers)}")
         if self.cut_off:
-            notes.append(f"your token limit cut off {self.cut_off} answer(s) of the new model")
-        if self.undocumented or self.cut_off:
-            kind = "fix to try"
-        return [f"{kind}: {action} shiftlock.yaml and run again ({', '.join(notes)})", *self.dead_ends]
+            cut_off = count(self.cut_off, "answer")
+            told.append(f"Your token limit cut off {cut_off} of the new model, so this raises it")
+        if self.undocumented:
+            told.append(f"Not documented, seen in our own test: {', '.join(self.undocumented)}")
+        if self.sources:
+            told.append(f"Documented here: {', '.join(self.sources)}")
+        return [". ".join(told), *self.dead_ends]
 
 
 def remove(*settings: str) -> FixConfig:
@@ -220,6 +226,7 @@ def suggest_fix(
     }
     return Suggestion(
         fix=FixConfig(set=change | limit, remove=removed) if missing or limit else None,
+        covers=list(dict.fromkeys(known.setting for known, _ in missing)),
         sources=list(dict.fromkeys(known.source for known, _ in missing if known.source)),
         undocumented=list(dict.fromkeys(known.setting for known, _ in missing if not known.source)),
         dead_ends=dead_ends,
